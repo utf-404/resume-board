@@ -8,13 +8,16 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
+from codex_agents import observe_agents
 from project_store import ProjectStore
+from worktrees import get_worktrees
 
 ROOT = Path(__file__).resolve().parent
 MAX_BODY = 16384
@@ -82,14 +85,18 @@ def parse_handoff(source, metadata=None):
                 headings.append((index, len(match.group(1)), match.group(2)))
     boundaries = [h for h in headings if re.search(r'새\s*목표|현재\s*목표|new goal|current goal', h[2], re.I)]
     start = boundaries[-1][0] if boundaries else 0
-    # Narrative updates are not task headings. For an explicitly scoped goal,
-    # retain only the latest update as live progress, rather than stale history.
-    # Only peer progress entries directly under the current goal can supersede
-    # history. Nested task details inherit their task section and never erase it.
-    structural = re.compile(r'^(?:세부|상세|참고|메모|설명|예시|주의|detail|note|example)', re.I)
-    updates = [h for h in headings if boundaries and h[0] > start
-               and h[1] == boundaries[-1][1] + 1
-               and classify_heading(h[2]) is None and not structural.search(h[2])]
+    # Only a dated entry or an explicit update heading can supersede earlier
+    # live tasks. Ordinary sibling headings can contain links or background.
+    update_heading = re.compile(
+        r'^(?:\d{4}[-./]\d{1,2}[-./]\d{1,2}\b|'
+        r'(?:(?:최신|중간|현재)\s*)?(?:진행\s*(?:기록|상황)|업데이트)|중간\s*진단|'
+        r'(?:(?:latest|status|progress)\s+)?update\b|progress\s+(?:log|report)\b)', re.I)
+    goal_child_level = boundaries[-1][1] + 1 if boundaries else None
+    goal_end = next((index for index, level, _ in headings
+                     if goal_child_level and index > start and level < goal_child_level), len(lines))
+    updates = [h for h in headings if start < h[0] < goal_end
+               and h[1] == goal_child_level
+               and classify_heading(h[2]) is None and update_heading.match(h[2])]
     latest_update = updates[-1][0] if updates else None
     stack = []
     fence, block, block_active = None, [], None
@@ -115,9 +122,11 @@ def parse_handoff(source, metadata=None):
             category = classify_heading(title)
             if index == latest_update and category is None:
                 category = 'in_progress'
+            elif category is None and stack and not (level == goal_child_level and start < index < goal_end):
+                category = stack[-1][1]
             stack.append((level, category))
             continue
-        active = next((category for _, category in reversed(stack) if category), None)
+        active = stack[-1][1] if stack else None
         if marker:
             fence, block, block_active = marker.group(1), [], active
             if latest_update is not None and index < latest_update:
@@ -131,7 +140,7 @@ def parse_handoff(source, metadata=None):
             text = checked.group(2)
         # Recognize explicitly labeled bullets within handoff sections.
         label = re.match(r'^([^:：]{1,30})[:：]\s*(.+)$', text)
-        if label:
+        if label and not (checked and active in ('remaining', 'completed')):
             category = inline_keys.get(label.group(1)) or classify_heading(label.group(1))
             if category:
                 active = category
@@ -141,11 +150,12 @@ def parse_handoff(source, metadata=None):
         if latest_update is not None:
             if index < latest_update and index > start and active in ('remaining', 'commands', 'blocked', 'in_progress'):
                 continue
-            if index < latest_update and any(h[0] <= index for h in updates):
+            if updates[0][0] <= index < latest_update:
                 continue
         if active:
             if checked and checked.group(1).lower() == 'x' and active == 'remaining':
                 active = 'completed'
+                empty_remaining = True
             if active == 'commands':
                 # Copy only fenced commands or explicitly inline-code commands;
                 # explanatory prose such as '저장소 폴더에서:' is never executable.
@@ -217,6 +227,19 @@ def git_snapshot(path):
     return result
 
 
+def project_summary(entry):
+    path = Path(entry['path'])
+    updated_at = None
+    try:
+        handoff = (path / 'HANDOFF.md').stat()
+        if stat.S_ISREG(handoff.st_mode):
+            updated_at = datetime.fromtimestamp(handoff.st_mtime, timezone.utc).isoformat()
+    except OSError:
+        # Missing or unreadable projects remain selectable for inspection or removal.
+        pass
+    return dict(id=entry['id'], path=entry['path'], name=path.name or str(path), updated_at=updated_at)
+
+
 def project_snapshot(entry):
     path = Path(entry['path'])
     handoff_path = path / 'HANDOFF.md'
@@ -280,12 +303,25 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.trusted_request():
             return self.send_json({'error': '로컬 주소에서만 접근할 수 있습니다.'}, 403)
-        route = urlsplit(self.path).path
-        if route == '/api/projects':
-            try:
-                return self.send_json({'projects': [project_snapshot(x) for x in self.server.store.list()]})
-            except (OSError, RuntimeError) as exc:
-                return self.send_json({'error': str(exc)}, 500)
+        url = urlsplit(self.path)
+        route = url.path
+        try:
+            if route == '/api/projects':
+                summary = parse_qs(url.query).get('view') == ['summary']
+                snapshot = project_summary if summary else project_snapshot
+                return self.send_json({'projects': [snapshot(entry) for entry in self.server.store.list()]})
+            detail = re.fullmatch(r'/api/projects/([a-f0-9]{16})(/agents|/worktrees)?', route)
+            if detail:
+                entry = self.find_project(detail.group(1))
+                if entry is None:
+                    return self.send_json({'error': '등록된 프로젝트가 없습니다.'}, 404)
+                if detail.group(2) == '/worktrees':
+                    return self.send_json({'worktrees': get_worktrees(entry['path'])})
+                if detail.group(2) == '/agents':
+                    return self.get_agents(entry['path'], url.query)
+                return self.send_json({'project': project_snapshot(entry)})
+        except (OSError, RuntimeError) as exc:
+            return self.send_json({'error': str(exc)}, 500)
         if route.startswith('/api/'):
             return self.send_json({'error': 'API를 찾을 수 없습니다.'}, 404)
         static = self.server.static_dir.resolve()
@@ -308,6 +344,21 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             self.send_json({'error': '파일을 읽을 수 없습니다.'}, 500)
 
+    def find_project(self, identifier):
+        return next((entry for entry in self.server.store.list() if entry['id'] == identifier), None)
+
+    def get_agents(self, path, query):
+        try:
+            identifiers = set(parse_qs(query, max_num_fields=64).get('worktree', ()))
+        except ValueError:
+            return self.send_json({'error': '워크트리 조회 항목이 너무 많습니다.'}, 400)
+        if not identifiers:
+            return self.send_json(observe_agents(path))
+        if any(not re.fullmatch(r'[a-f0-9]{16}', identifier) for identifier in identifiers):
+            return self.send_json({'error': '워크트리 식별자가 올바르지 않습니다.'}, 400)
+        paths = [item['path'] for item in get_worktrees(path) if item['id'] in identifiers]
+        return self.send_json(observe_agents(path, paths=paths))
+
     def mutate(self):
         if not self.trusted_request():
             return self.send_json({'error': '외부 출처의 요청은 허용하지 않습니다.'}, 403)
@@ -328,7 +379,7 @@ class Handler(BaseHTTPRequestHandler):
             if not match:
                 return self.send_json({'error': 'API를 찾을 수 없습니다.'}, 404)
             identifier, action = match.groups()
-            entry = next((x for x in self.server.store.list() if x['id'] == identifier), None)
+            entry = self.find_project(identifier)
             if not entry:
                 return self.send_json({'error': '등록된 프로젝트가 없습니다.'}, 404)
             if self.command == 'DELETE' and not action:

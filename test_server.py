@@ -1,5 +1,6 @@
 import http.client
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 import subprocess
 import tempfile
@@ -129,6 +130,37 @@ python3 app.py
         result = parse_handoff('## 목표와 완료 조건\n' + '\n'.join('- ' + x for x in goals))
         self.assertEqual(result['goal'], goals)
 
+    def test_reference_heading_preserves_current_tasks_and_commands(self):
+        text = """## 새 목표
+- 설치 확인
+### 남은 작업
+- [ ] 브라우저 열기
+### 다음 실행 명령
+`./start.sh`
+### 관련 링크
+- 설정 안내
+## 남은 작업
+### 세부 단계
+- 화면 확인
+"""
+        result = parse_handoff(text)
+        self.assertEqual(result['remaining'], ['브라우저 열기', '화면 확인'])
+        self.assertEqual(result['commands'], ['./start.sh'])
+        self.assertEqual(result['in_progress'], [])
+        self.assertEqual(result['goal'], ['설치 확인'])
+
+    def test_labeled_checklist_items_follow_their_section(self):
+        text = """## 남은 작업
+- [ ] 검증: 브라우저 동작 확인
+- [ ] 명령: 테스트 환경에 맞게 수정
+- [x] 검증: 서버 실행 확인
+"""
+        result = parse_handoff(text)
+        self.assertEqual(result['remaining'], ['검증: 브라우저 동작 확인', '명령: 테스트 환경에 맞게 수정'])
+        self.assertEqual(result['completed'], ['검증: 서버 실행 확인'])
+        self.assertEqual(result['validation'], [])
+        self.assertEqual(result['commands'], [])
+
     def test_command_prose_and_no_work_are_not_action_items(self):
         text = """## 남은 작업 순서
 - 요청 범위의 잔여 작업 없음.
@@ -166,6 +198,82 @@ python3 app.py
         self.assertEqual(self.request('DELETE', '/api/projects/' + project['id'])[0], 200)
         self.assertEqual(self.store.list(), [])
         self.assertEqual(self.request('DELETE', '/api/projects/' + project['id'])[0], 404)
+
+    def test_summary_lists_metadata_without_reading_handoff_or_git(self):
+        entry, _ = self.store.add(str(self.project))
+        handoff = self.project / 'HANDOFF.md'
+        handoff.write_text('## 남은 작업\n- 화면 확인', encoding='utf-8')
+        missing = self.root / '이동한 폴더'
+        missing.mkdir()
+        missing_entry, _ = self.store.add(str(missing))
+        missing.rmdir()
+        read_text = Path.read_text
+
+        def read_registry_only(path, *args, **kwargs):
+            self.assertEqual(path, self.store.file)
+            return read_text(path, *args, **kwargs)
+
+        with patch.object(Path, 'read_text', read_registry_only), patch('server.git_snapshot') as git:
+            status, raw = self.request('GET', '/api/projects?view=summary')
+            git.assert_not_called()
+        modified = datetime.fromtimestamp(handoff.stat().st_mtime, timezone.utc).isoformat()
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(raw)['projects'], [
+            dict(entry, name=self.project.name, updated_at=modified),
+            dict(missing_entry, name=missing.name, updated_at=None),
+        ])
+
+    def test_detail_reads_only_selected_registered_project(self):
+        entry, _ = self.store.add(str(self.project))
+        self.store.add(str(self.static))
+        (self.project / 'HANDOFF.md').write_text('## 남은 작업\n- 화면 확인', encoding='utf-8')
+        url = '/api/projects/' + entry['id']
+        with patch('server.project_snapshot', wraps=project_snapshot) as snapshot:
+            status, raw = self.request('GET', url)
+            snapshot.assert_called_once_with(entry)
+        self.assertEqual(status, 200)
+        project = json.loads(raw)['project']
+        self.assertEqual(project['sections']['remaining'], ['화면 확인'])
+        self.assertEqual(project, json.loads(self.request('GET', '/api/projects')[1])['projects'][0])
+        self.store.remove(entry['id'])
+        self.assertEqual(self.request('GET', url)[0], 404)
+
+    def test_agents_only_observed_on_registered_projects_agent_route(self):
+        entry, _ = self.store.add(str(self.project))
+        url = '/api/projects/' + entry['id']
+        observed = {'available': True, 'agents': [], 'truncated': False, 'error': None}
+        with patch('server.observe_agents', return_value=observed) as observer:
+            self.assertEqual(self.request('GET', '/api/projects?view=summary')[0], 200)
+            self.assertEqual(self.request('GET', url)[0], 200)
+            observer.assert_not_called()
+            status, raw = self.request('GET', url + '/agents')
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(raw), observed)
+            observer.assert_called_once_with(entry['path'])
+            self.store.remove(entry['id'])
+            self.assertEqual(self.request('GET', url + '/agents')[0], 404)
+            observer.assert_called_once()
+
+    def test_agent_worktree_scope_only_passes_linked_paths(self):
+        entry, _ = self.store.add(str(self.project))
+        project_url = '/api/projects/' + entry['id']
+        linked = {'id': '0123456789abcdef', 'path': str(self.root / 'linked'), 'branch': 'feature'}
+        result = {'available': True, 'agents': []}
+        with (patch('server.get_worktrees', return_value=[linked]) as discovery,
+              patch('server.observe_agents', return_value=result) as observer):
+            status, raw = self.request('GET', project_url + '/worktrees')
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(raw), {'worktrees': [linked]})
+            discovery.assert_called_once_with(entry['path'])
+            observer.assert_not_called()
+            status, raw = self.request(
+                'GET', project_url + '/agents?worktree=0123456789abcdef&worktree=ffffffffffffffff',
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(raw), result)
+            observer.assert_called_once_with(entry['path'], paths=[linked['path']])
+            self.assertEqual(self.request('GET', project_url + '/agents?worktree=/tmp')[0], 400)
+            observer.assert_called_once()
 
     def test_invalid_inputs_and_origins(self):
         self.assertEqual(self.request('POST', '/api/projects', {'path': 'relative'})[0], 400)
@@ -250,6 +358,7 @@ python3 app.py
             ('## 남은 작업\n- 요청 범위의 잔여 작업 없음.', 'none'),
             ('## 목표\n- 화면 구현', 'unrecorded'),
             ('## 남은 작업\n- 미기록', 'unrecorded'),
+            ('## 남은 작업\n- [x] 검증: 실행 확인', 'none'),
             ('## 남은 작업\n- API 확인', 'recorded'),
         ):
             with self.subTest(expected=expected):

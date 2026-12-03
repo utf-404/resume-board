@@ -1,35 +1,178 @@
 <!doctype html>
 <html lang="ko">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#f5f7fb"><title>Resume Board · 작업 이어가기</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f2f3ee">
+  <title>Resume Board · 작업 이어가기</title>
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
 <body>
-<aside class="sidebar">
-  <a class="brand" href="/" aria-label="Resume Board 홈"><span class="brand-icon">↗</span><span>resume<span class="brand-light">board</span><small>LOCAL WORKSPACE</small></span></a>
-  <div class="sidebar-heading">내 프로젝트 <span id="project-count">0</span></div>
-  <div class="search"><span>⌕</span><input id="search" aria-label="프로젝트 검색" placeholder="프로젝트 검색"></div>
+<aside class="sidebar" aria-label="워크스페이스">
+  <a class="brand" href="/" aria-label="Resume Board 홈">
+    <span class="brand-icon" aria-hidden="true"></span><span>Resume <strong>Board</strong></span>
+  </a>
+  <div class="sidebar-heading"><span>프로젝트</span><span id="project-count">0</span></div>
+  <div class="search">
+    <span class="search-icon" aria-hidden="true"></span>
+    <input id="search" type="search" aria-label="프로젝트 검색" placeholder="이름이나 경로 검색">
+  </div>
   <nav id="project-list" aria-label="프로젝트 목록"></nav>
-  <button class="add-project" id="add-project">＋ 프로젝트 등록</button>
-  <div class="sidebar-bottom"><span class="live-dot"></span> 내 컴퓨터에서 실행 중<small>기록은 로컬에만 보관됩니다.</small></div>
+  <p id="no-results" class="placeholder" role="status" hidden>일치하는 프로젝트가 없습니다.</p>
+  <button type="button" class="button add-project" id="add-project"><span aria-hidden="true">+</span> 프로젝트 등록</button>
+  <div class="sidebar-bottom"><span class="live-dot" aria-hidden="true"></span> 내 컴퓨터에서 실행 중</div>
 </aside>
 <main>
-  <header class="topbar"><div><span class="breadcrumb">워크스페이스</span><span class="slash">/</span><span>작업 이어가기</span></div><button id="refresh" class="button quiet">↻ 새로고침</button></header>
-  <div class="content">
-    <div class="welcome"><div><div class="eyebrow">PICK UP WHERE YOU LEFT OFF</div><h1>다시, 이어서 만들어요.</h1><p>멈췄던 지점과 다음 할 일을 한눈에 확인하세요.</p></div><span class="local-badge"><span class="live-dot"></span> LOCAL ONLY</span></div>
-    <div id="loading" class="empty">프로젝트를 불러오고 있습니다…</div>
-    <section id="project-view" hidden>
-      <div class="project-heading"><div class="project-identity"><div id="project-avatar" class="project-avatar">R</div><div><h2 id="project-name"></h2><p id="project-path"></p></div></div><div class="project-actions"><button id="open-folder" class="button">폴더 열기 ↗</button><button id="remove-project" class="icon-button" title="목록에서 제거" aria-label="프로젝트를 목록에서 제거">×</button></div></div>
-      <p id="summary-note" class="summary-note" hidden></p><div class="stats"><div class="stat"><span>마지막 기록</span><strong id="updated-value">—</strong><small>HANDOFF.md 수정 기준</small></div><div class="stat"><span>현재 브랜치</span><strong id="branch-value">—</strong><small>Git 작업 브랜치</small></div><div class="stat"><span>변경된 파일</span><strong id="changed-value">—</strong><small>커밋 전 작업 내용</small></div><div class="stat"><span>남은 작업 항목</span><strong id="remaining-value">—</strong><small>미완료 항목 기준</small></div></div>
-      <div class="tabs" role="tablist" aria-label="프로젝트 상세"><button role="tab" aria-controls="panel-overview" aria-selected="true" data-tab="overview">작업 개요</button><button role="tab" aria-controls="panel-handoff" aria-selected="false" data-tab="handoff">인계 기록</button><button role="tab" aria-controls="panel-git" aria-selected="false" data-tab="git">Git 변경사항 <span id="git-tab-count">0</span></button></div>
-      <div id="panel-overview" role="tabpanel">
-        <div class="overview-grid"><div class="primary-column"><article class="card goal-card"><div class="card-label"><span class="section-icon">◎</span> 이번 작업의 목표</div><div id="goal-list"></div></article><article class="card"><div class="card-heading"><h3><span class="section-icon blue">↗</span> 다음 할 일</h3><span class="chip">NEXT UP</span></div><div id="remaining-list"></div></article><article class="card" id="progress-card" hidden><h3><span class="section-icon blue">◷</span> 현재 진행 상황</h3><div id="progress-list"></div></article><article class="card" id="blocked-card" hidden><h3>확인이 필요한 부분</h3><div id="blocked-list"></div></article></div>
-        <div class="secondary-column"><article class="card command-card"><div class="card-heading"><h3>다음 실행 명령</h3><span class="tiny-label">TERMINAL</span></div><p class="card-description">복사해서 터미널에서 실행하세요.</p><div id="commands-list"></div></article><article class="card"><h3><span class="section-icon green">✓</span> 완료한 작업</h3><div id="completed-list"></div></article><div class="source-note">↻ HANDOFF.md와 Git에서 직접 읽습니다.<br>새로고침하면 최신 내용이 반영됩니다.</div></div></div>
+  <header class="topbar">
+    <span class="workspace-title">내 워크스페이스</span>
+    <div class="topbar-actions">
+      <div class="theme-control">
+        <label for="theme-select">화면 테마</label>
+        <select id="theme-select">
+          <option value="system">시스템</option>
+          <option value="light">라이트</option>
+          <option value="dark">다크</option>
+        </select>
       </div>
-      <article class="card" id="panel-handoff" role="tabpanel" hidden><div class="card-heading"><h3>HANDOFF.md</h3><span class="tiny-label">원문 · 읽기 전용</span></div><pre id="handoff-text" class="handoff-text"></pre></article>
-      <article class="card" id="panel-git" role="tabpanel" hidden><div class="card-heading"><h3>작업 디렉터리</h3><span id="git-branch" class="chip"></span></div><div id="git-message"></div><div id="git-files"></div><div id="last-commit"></div></article>
-      <footer>RESUME BOARD <span>·</span> 작은 기록이 다음 시작을 가볍게.</footer>
+      <button type="button" id="refresh" class="button"><span aria-hidden="true">↻</span> 새로고침</button>
+    </div>
+  </header>
+
+  <div class="content">
+    <div id="loading" class="empty" role="status">프로젝트를 불러오고 있습니다…</div>
+    <section id="project-view" aria-labelledby="project-name" hidden>
+      <div class="project-heading">
+        <div class="project-identity">
+          <div id="project-avatar" class="project-avatar" aria-hidden="true"></div>
+          <div><h1 id="project-name"></h1><p id="project-path"></p></div>
+        </div>
+        <div class="project-actions">
+          <button type="button" id="open-folder" class="button">폴더 열기 <span aria-hidden="true">↗</span></button>
+          <button type="button" id="remove-project" class="icon-button" title="목록에서 제거" aria-label="프로젝트를 목록에서 제거">×</button>
+        </div>
+      </div>
+
+      <dl class="stats">
+        <div><dt>마지막 인계</dt><dd id="updated-value">—</dd></div>
+        <div><dt>현재 브랜치</dt><dd id="branch-value">—</dd></div>
+        <div><dt>변경 파일</dt><dd id="changed-value">—</dd></div>
+        <div><dt>남은 작업</dt><dd id="remaining-value">—</dd></div>
+      </dl>
+      <div class="tabs" role="tablist" aria-label="프로젝트 상세">
+        <button type="button" role="tab" id="tab-overview" aria-controls="panel-overview" aria-selected="true" data-tab="overview">작업 개요</button>
+        <button type="button" role="tab" id="tab-handoff" aria-controls="panel-handoff" aria-selected="false" tabindex="-1" data-tab="handoff">인계 기록</button>
+        <button type="button" role="tab" id="tab-git" aria-controls="panel-git" aria-selected="false" tabindex="-1" data-tab="git">Git 변경사항 <span id="git-tab-count">0</span></button>
+        <button type="button" role="tab" id="tab-agents" aria-controls="panel-agents" aria-selected="false" tabindex="-1" data-tab="agents">에이전트</button>
+      </div>
+
+      <div id="panel-overview" role="tabpanel" aria-labelledby="tab-overview">
+        <p id="summary-note" class="summary-note" hidden></p>
+        <div class="overview-grid">
+          <div class="overview-column">
+            <article class="card goal-card"><h2>작업 목표</h2><div id="goal-list"></div></article>
+            <article class="card"><h2>다음 할 일</h2><div id="remaining-list"></div></article>
+            <article class="card" id="progress-card" hidden><h2>진행 상황</h2><div id="progress-list"></div></article>
+            <article class="card" id="blocked-card" hidden><h2>확인이 필요한 부분</h2><div id="blocked-list"></div></article>
+          </div>
+          <div class="overview-column">
+            <article class="card command-card"><h2>다음 실행 명령</h2><div id="commands-list"></div></article>
+            <article class="card"><h2>완료한 작업</h2><div id="completed-list"></div></article>
+          </div>
+        </div>
+      </div>
+
+      <article class="card" id="panel-handoff" role="tabpanel" aria-labelledby="tab-handoff" hidden>
+        <div class="card-heading"><h2>HANDOFF.md</h2><span class="secondary">읽기 전용</span></div>
+        <pre id="handoff-text" class="handoff-text"></pre>
+      </article>
+      <article class="card" id="panel-git" role="tabpanel" aria-labelledby="tab-git" hidden>
+        <div class="card-heading"><h2>작업 디렉터리</h2><span id="git-branch" class="chip"></span></div>
+        <div id="git-message"></div><div id="git-files"></div><div id="last-commit"></div>
+      </article>
+
+      <section id="panel-agents" role="tabpanel" aria-labelledby="tab-agents" hidden>
+        <div class="card agents-overview">
+          <div class="card-heading"><h2>Codex 세션</h2><time id="agent-observed" hidden></time></div>
+          <p id="agent-message" class="placeholder" role="status"></p>
+          <dl id="agent-stats" class="agent-stats" aria-label="조회된 세션 요약" hidden></dl>
+        </div>
+        <div class="agent-toolbar">
+          <div id="agent-controls" class="agent-controls" hidden>
+            <label for="agent-filter">상태</label>
+            <select id="agent-filter">
+              <option value="all">전체</option>
+              <option value="attention">입력·승인 대기</option>
+              <option value="active">작업 중</option>
+              <option value="waitingOnUserInput">입력 대기</option>
+              <option value="waitingOnApproval">승인 대기</option>
+              <option value="idle">유휴</option>
+              <option value="systemError">시스템 오류</option>
+              <option value="unobserved">상태 미확인</option>
+            </select>
+            <label class="view-toggle"><input id="agent-map" type="checkbox" checked> 관계도 보기</label>
+          </div>
+          <details id="agent-worktrees" hidden>
+            <summary>워크트리 포함</summary>
+            <div id="agent-worktree-options"></div>
+            <p id="agent-worktree-limit" class="agent-secondary" hidden>워크트리는 최대 31개까지 추가할 수 있습니다.</p>
+          </details>
+          <details class="agent-legend">
+            <summary>역할 심벌</summary>
+            <ul id="agent-role-legend" aria-label="역할별 심벌"></ul>
+          </details>
+        </div>
+        <p id="agent-visible" class="agent-secondary" aria-live="polite"></p>
+        <div id="agent-layout" class="agent-layout" hidden>
+          <div class="agent-canvas"><ul id="agent-tree" aria-label="에이전트 계층"></ul></div>
+          <section id="agent-detail" class="card agent-detail" aria-label="선택한 에이전트" hidden>
+            <div class="agent-detail-heading">
+              <span id="agent-detail-symbol" class="agent-symbol" aria-hidden="true"></span>
+              <div><h2 id="agent-detail-name"></h2><p id="agent-detail-role" class="secondary"></p></div>
+            </div>
+            <span id="agent-detail-status" class="agent-status"></span>
+            <dl>
+              <dt>상위 세션</dt><dd id="agent-detail-parent"></dd>
+              <dt>작업 경로</dt><dd id="agent-detail-cwd"></dd>
+              <dt>마지막 갱신</dt><dd id="agent-detail-updated"></dd>
+              <dt>세션 ID</dt><dd id="agent-detail-id" class="mono"></dd>
+            </dl>
+          </section>
+        </div>
+        <section class="card agent-history" aria-labelledby="agent-history-title">
+          <div class="card-heading">
+            <h2 id="agent-history-title">상태 변화 기록</h2>
+            <button type="button" id="agent-history-clear" class="button" hidden>기록 지우기</button>
+          </div>
+          <label><input id="agent-history-enabled" type="checkbox"> 이 화면에서 관찰한 변화 기록</label>
+          <p id="agent-history-note" class="agent-secondary" hidden>지금부터 최대 100개를 기록합니다. 페이지를 닫거나 조회 범위를 바꾸면 기록이 지워집니다.</p>
+          <ol id="agent-history-list" hidden></ol>
+        </section>
+      </section>
     </section>
-    <div id="empty-view" class="empty" hidden><h2>첫 프로젝트를 등록해 보세요.</h2><p>프로젝트 폴더의 절대 경로만 있으면 됩니다.</p><button class="button primary" id="empty-add">＋ 프로젝트 등록</button></div>
+
+    <div id="empty-view" class="empty" hidden>
+      <h1>첫 프로젝트를 등록해 보세요</h1>
+      <p>작업 폴더의 절대 경로로 프로젝트를 추가할 수 있습니다.</p>
+      <button type="button" class="button primary" id="empty-add">프로젝트 등록</button>
+    </div>
   </div>
 </main>
-<dialog id="add-dialog"><form id="add-form"><div class="dialog-heading"><h2>프로젝트 등록</h2><button type="button" id="close-dialog" class="icon-button" aria-label="닫기">×</button></div><p>이 컴퓨터에 있는 프로젝트 폴더를 연결합니다.</p><label for="folder-path">프로젝트 폴더의 절대 경로</label><input id="folder-path" required autocomplete="off"><small>HANDOFF.md나 Git이 없어도 등록할 수 있습니다.</small><p id="form-error" role="alert"></p><div class="dialog-actions"><button class="button" type="button" id="cancel-dialog">취소</button><button class="button primary" id="submit-project" type="submit">등록하기</button></div></form></dialog>
+
+<dialog id="add-dialog" aria-labelledby="add-title">
+  <form id="add-form">
+    <div class="card-heading"><h2 id="add-title">프로젝트 등록</h2><button type="button" id="close-dialog" class="icon-button" aria-label="닫기">×</button></div>
+    <label for="folder-path">프로젝트 폴더의 절대 경로</label>
+    <input id="folder-path" required autocomplete="off">
+    <small>HANDOFF.md나 Git이 없어도 등록할 수 있습니다.</small>
+    <p id="form-error" role="alert"></p>
+    <div class="dialog-actions">
+      <button class="button" type="button" id="cancel-dialog">취소</button>
+      <button class="button primary" type="submit" id="submit-project">등록하기</button>
+    </div>
+  </form>
+</dialog>
 <div id="toast" role="status" hidden></div>
-</body></html>
+</body>
+</html>
