@@ -4,10 +4,12 @@ import argparse
 import ipaddress
 import json
 import mimetypes
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
@@ -335,13 +337,17 @@ class Handler(BaseHTTPRequestHandler):
             if self.command == 'POST' and action:
                 if not Path(entry['path']).is_dir():
                     raise ValueError('프로젝트 폴더를 찾을 수 없습니다.')
-                if not shutil.which('xdg-open'):
-                    return self.send_json({'error': '폴더 열기를 지원하지 않는 환경입니다. 경로를 복사해 주세요.'}, 503)
                 try:
-                    result = subprocess.run(['xdg-open', entry['path']], capture_output=True, timeout=4)
+                    if sys.platform == 'win32':
+                        os.startfile(entry['path'])
+                    else:
+                        opener = 'open' if sys.platform == 'darwin' else 'xdg-open'
+                        if not shutil.which(opener):
+                            return self.send_json({'error': '폴더 열기를 지원하지 않는 환경입니다. 경로를 복사해 주세요.'}, 503)
+                        subprocess.run([opener, entry['path']], capture_output=True, timeout=4, check=True)
                 except subprocess.TimeoutExpired:
                     return self.send_json({'error': '폴더 열기 응답 시간이 초과되었습니다. 파일 탐색기를 확인해 주세요.'}, 504)
-                if result.returncode:
+                except (OSError, subprocess.CalledProcessError):
                     return self.send_json({'error': '파일 탐색기를 열지 못했습니다. 경로를 복사해 주세요.'}, 503)
                 return self.send_json({'ok': True})
             return self.send_json({'error': '지원하지 않는 요청입니다.'}, 405)

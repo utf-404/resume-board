@@ -1,12 +1,16 @@
 """Process-safe persistence for Resume Board's local project registrations."""
 from contextlib import contextmanager
-import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import tempfile
 import threading
+
+if os.name == 'nt':
+    import msvcrt
+else:
+    import fcntl
 
 
 class ProjectStore:
@@ -48,13 +52,21 @@ class ProjectStore:
                 return
             self.file.parent.mkdir(parents=True, exist_ok=True)
             with self.lock_file.open('a+b') as lock:
-                fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+                if os.name == 'nt':
+                    # Windows locks a byte range starting at the current offset.
+                    lock.seek(0)
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+                else:
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
                 self._transaction_depth = 1
                 try:
                     yield
                 finally:
                     self._transaction_depth = 0
-                    fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+                    if os.name == 'nt':
+                        msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+                    else:
+                        fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
     def _read_disk(self):
         try:

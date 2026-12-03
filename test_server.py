@@ -175,11 +175,38 @@ python3 app.py
         self.assertEqual(self.request('GET', '/api/projects', headers={'Host': 'evil.example'})[0], 403)
         self.assertEqual(self.request('POST', '/api/projects', ['not object'])[0], 400)
 
+    def test_open_folder_uses_platform_file_manager(self):
+        entry, _ = self.store.add(str(self.project))
+        route = '/api/projects/' + entry['id'] + '/open'
+        with patch('server.sys') as platform, patch('server.os.startfile', create=True) as startfile:
+            platform.platform = 'win32'
+            self.assertEqual(self.request('POST', route, {})[0], 200)
+            startfile.assert_called_once_with(entry['path'])
+            startfile.side_effect = OSError('File manager unavailable')
+            self.assertEqual(self.request('POST', route, {})[0], 503)
+        for name, opener in (('darwin', 'open'), ('linux', 'xdg-open')):
+            with self.subTest(platform=name), patch('server.sys') as platform:
+                platform.platform = name
+                with patch('server.shutil.which', return_value=opener) as which, patch('server.subprocess.run') as run:
+                    self.assertEqual(self.request('POST', route, {})[0], 200)
+                    which.assert_called_once_with(opener)
+                    run.assert_called_once_with([opener, entry['path']], capture_output=True, timeout=4, check=True)
+
     def test_static_traversal(self):
         self.assertEqual(self.request('GET', '/')[0], 200)
         (self.root / 'secret.txt').write_text('secret')
         self.assertEqual(self.request('GET', '/%2e%2e/secret.txt')[0], 404)
-        (self.static / 'link.txt').symlink_to(self.root / 'secret.txt')
+        self.assertEqual(self.request('GET', '/%2e%2e%5csecret.txt')[0], 404)
+
+    def test_static_symlink_outside_static_root(self):
+        secret = self.root / 'secret.txt'
+        secret.write_text('secret')
+        try:
+            (self.static / 'link.txt').symlink_to(secret)
+        except OSError as exc:
+            if getattr(exc, 'winerror', None) == 1314:
+                self.skipTest('Windows symlink creation requires Developer Mode or elevated privileges')
+            raise
         self.assertEqual(self.request('GET', '/link.txt')[0], 404)
 
     def test_bad_store_is_not_overwritten_and_failed_save_rolls_back(self):
@@ -226,7 +253,7 @@ python3 app.py
             ('## 남은 작업\n- API 확인', 'recorded'),
         ):
             with self.subTest(expected=expected):
-                handoff.write_text(text)
+                handoff.write_text(text, encoding='utf-8')
                 self.assertEqual(project_snapshot(entry)['remaining_status'], expected)
 
     def test_running_server_reports_corrupt_store_without_overwriting(self):
