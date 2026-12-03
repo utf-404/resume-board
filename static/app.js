@@ -59,6 +59,27 @@ function renderNav() {
     if (p.id === focusedId) button.focus({preventScroll: true});
   }
 }
+function taskText(text) {
+  const label = node('span');
+  const links = /`[^`\n]*`|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/gi;
+  let offset = 0;
+  for (const match of text.matchAll(links)) {
+    label.append(text.slice(offset, match.index));
+    if (match[2]) {
+      const link = node('a', match[1]);
+      link.href = match[2];
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      label.append(link);
+    } else {
+      label.append(match[0]);
+    }
+    offset = match.index + match[0].length;
+  }
+  label.append(text.slice(offset));
+  return label;
+}
+
 function list(id, items, type = '', emptyMessage) {
   const target = $(id);
   target.replaceChildren();
@@ -75,7 +96,7 @@ function list(id, items, type = '', emptyMessage) {
       marker.setAttribute('aria-hidden', 'true');
       item.append(marker);
     }
-    item.append(node('span', text.replace(/^\[[ xX]\]\s*/, '')));
+    item.append(taskText(text.replace(/^\[[ xX]\]\s*/, '')));
     ul.append(item);
   }
   target.append(ul);
@@ -182,46 +203,124 @@ function renderAgentDetail(agent, byId) {
   $('agent-detail-id').textContent = agent.id;
 }
 
+const agentGroups = [
+  { key: 'attention', label: '승인·입력 대기', statuses: ['waitingOnApproval', 'waitingOnUserInput'] },
+  { key: 'error', label: '시스템 오류', statuses: ['systemError'] },
+  { key: 'active', label: '작업 중', statuses: ['active'] },
+  { key: 'idle', label: '유휴', statuses: ['idle'] },
+  { key: 'unobserved', label: '상태 미확인', statuses: ['notLoaded', 'unknown'] },
+];
+const compactAgentViewport = matchMedia('(max-width: 590px)');
+const unobservedFoldLimit = 5;
+
+function groupAgents(agents) {
+  const groups = new Map(agentGroups.map(group => [group.key, []]));
+  for (const agent of agents) {
+    const group = agentGroups.find(item => item.statuses.includes(agentStatus(agent)));
+    groups.get(group.key).push(agent);
+  }
+  return groups;
+}
+
+function shouldFoldUnobserved(agents) {
+  return agents.length > unobservedFoldLimit && $('agent-filter').value !== 'unobserved';
+}
+
+function updateAgentSelection(byId) {
+  const inline = compactAgentViewport.matches;
+  const detail = $('agent-detail');
+  let activeCard;
+  for (const card of $('agent-tree').querySelectorAll('[data-agent-card]')) {
+    const isSelected = card.dataset.agentCard === selectedAgent;
+    card.setAttribute('aria-pressed', String(isSelected));
+    if (inline) card.setAttribute('aria-expanded', String(isSelected && mobileDetailOpen));
+    else card.removeAttribute('aria-expanded');
+    if (isSelected) activeCard = card;
+  }
+  if (inline && mobileDetailOpen && activeCard) {
+    if (activeCard.nextElementSibling !== detail) activeCard.after(detail);
+  } else if (detail.parentElement !== $('agent-layout')) {
+    $('agent-layout').append(detail);
+  }
+  const selectedVisible = activeCard && (!inline || mobileDetailOpen) && !activeCard.closest('details:not([open])');
+  renderAgentDetail(selectedVisible ? byId.get(selectedAgent) : null, byId);
+}
+
+function createAgentItem(agent, byId, inTree, directMatch = true) {
+  const item = node('li');
+  item.dataset.agentId = agent.id;
+  const row = node('button', undefined, directMatch ? 'agent-row' : 'agent-row is-context');
+  row.type = 'button';
+  row.dataset.agentCard = agent.id;
+  row.setAttribute('aria-controls', 'agent-detail');
+  row.onclick = () => {
+    mobileDetailOpen = !compactAgentViewport.matches || selectedAgent !== agent.id || !mobileDetailOpen;
+    selectedAgent = agent.id;
+    updateAgentSelection(byId);
+  };
+  const identity = node('span', undefined, 'agent-identity');
+  identity.append(node('strong', sessionName(agent)));
+  const role = agentRoleKey(agent);
+  const metadata = node('span', undefined, 'agent-card-meta');
+  metadata.append(node('small', agentRoles[role].label), node('small', agent.id.slice(-8), 'mono'));
+  identity.append(metadata);
+  const parent = byId.get(agent.parent_id);
+  if (!directMatch) identity.append(node('small', '상위 관계'));
+  if (agent.parent_id && !parent) identity.append(node('small', '상위 세션 미표시'));
+  if (!inTree && parent) identity.append(node('small', '상위 ' + sessionName(parent), 'agent-parent'));
+  const status = agentStatus(agent);
+  const badge = node('span', agentStatuses.get(status), 'agent-status');
+  badge.dataset.state = status;
+  row.append(agentSymbol(role), identity, badge);
+  item.append(row);
+  return item;
+}
+
+function renderAgentGroups(groups, byId) {
+  const fragment = document.createDocumentFragment();
+  for (const {key, label} of agentGroups) {
+    const members = groups.get(key);
+    if (!members.length) continue;
+    const item = node('li', undefined, 'agent-group');
+    item.dataset.agentGroup = key;
+    const list = node('ul', undefined, 'agent-group-list');
+    list.setAttribute('aria-label', label);
+    for (const agent of members) list.append(createAgentItem(agent, byId, false));
+    const folded = key === 'unobserved' && shouldFoldUnobserved(members);
+    const heading = node(folded ? 'summary' : 'h3', undefined, 'agent-group-heading');
+    heading.append(node('span', label), node('span', members.length + '개', 'agent-group-count'));
+    if (folded) {
+      heading.dataset.agentGroupToggle = key;
+      const details = node('details', undefined, 'agent-group-fold');
+      details.open = unobservedExpanded;
+      heading.onclick = () => {
+        unobservedExpanded = !details.open;
+        if (!unobservedExpanded && members.some(agent => agent.id === selectedAgent)) mobileDetailOpen = false;
+      };
+      details.ontoggle = () => {
+        if (details.isConnected) updateAgentSelection(byId);
+      };
+      details.append(heading, list);
+      item.append(details);
+    } else {
+      item.append(heading, list);
+    }
+    fragment.append(item);
+  }
+  return fragment;
+}
+
 function renderAgentTree(agents, directMatches, byId) {
-  const tree = $('agent-tree');
-  const focusedAgent = tree.contains(document.activeElement) ? document.activeElement.dataset.agentCard : null;
   const branches = new Map();
   for (const agent of agents) {
     if (!branches.has(agent.parent_id)) branches.set(agent.parent_id, []);
     branches.get(agent.parent_id).push(agent);
   }
-  const ids = new Set(agents.map(agent => agent.id));
   const seen = new Set();
   function appendAgent(list, agent) {
     if (seen.has(agent.id)) return;
     seen.add(agent.id);
-    const item = node('li');
-    item.dataset.agentId = agent.id;
-    const row = node('button', undefined, directMatches.has(agent.id) ? 'agent-row' : 'agent-row is-context');
-    row.type = 'button';
-    row.dataset.agentCard = agent.id;
-    row.setAttribute('aria-pressed', String(selectedAgent === agent.id));
-    row.setAttribute('aria-controls', 'agent-detail');
-    row.addEventListener('click', () => {
-      selectedAgent = agent.id;
-      for (const card of tree.querySelectorAll('[data-agent-card]')) {
-        card.setAttribute('aria-pressed', String(card.dataset.agentCard === selectedAgent));
-      }
-      renderAgentDetail(agent, byId);
-    });
-    const identity = node('span', undefined, 'agent-identity');
-    identity.append(node('strong', sessionName(agent)));
-    const role = agentRoleKey(agent);
-    const metadata = node('span', undefined, 'agent-card-meta');
-    metadata.append(node('small', agentRoles[role].label), node('small', agent.id.slice(-8), 'mono'));
-    identity.append(metadata);
-    if (!directMatches.has(agent.id)) identity.append(node('small', '상위 관계'));
-    if (agent.parent_id && !ids.has(agent.parent_id)) identity.append(node('small', '상위 세션 미표시'));
-    const status = agentStatus(agent);
-    const badge = node('span', agentStatuses.get(status), 'agent-status');
-    badge.dataset.state = status;
-    row.append(agentSymbol(role), identity, badge);
-    item.append(row);
+    const item = createAgentItem(agent, byId, true, directMatches.has(agent.id));
     list.append(item);
     const children = branches.get(agent.id);
     if (children) {
@@ -231,16 +330,13 @@ function renderAgentTree(agents, directMatches, byId) {
     }
   }
   const fragment = document.createDocumentFragment();
+  const visibleIds = new Set(agents.map(agent => agent.id));
   for (const agent of agents) {
-    if (!ids.has(agent.parent_id)) appendAgent(fragment, agent);
+    if (!visibleIds.has(agent.parent_id)) appendAgent(fragment, agent);
   }
   // Keep entries visible when an upstream relationship contains a cycle.
   for (const agent of agents) appendAgent(fragment, agent);
-  tree.replaceChildren(fragment);
-  if (focusedAgent) {
-    const card = [...tree.querySelectorAll('[data-agent-card]')].find(item => item.dataset.agentCard === focusedAgent);
-    (card || (agents.length ? $('agent-filter') : $('tab-agents'))).focus({preventScroll: true});
-  }
+  return fragment;
 }
 
 let agentProject = null;
@@ -249,6 +345,8 @@ let agentController;
 let agentTimer;
 let agentData = null;
 let selectedAgent = null;
+let mobileDetailOpen = false;
+let unobservedExpanded = false;
 let agentOrder = new Map();
 let lastAgentSuccess = null;
 let worktreeSelection = new Set();
@@ -268,31 +366,38 @@ function renderLastAgentSuccess() {
 function renderAgents() {
   const hasData = Boolean(agentData?.available);
   const agents = hasData ? agentData.agents : [];
+  const tree = $('agent-tree');
+  const focus = tree.contains(document.activeElement) ? document.activeElement.dataset : {};
   const stats = $('agent-stats');
   stats.hidden = !hasData;
   $('agent-controls').hidden = !agents.length;
-  const counts = new Map();
-  let roots = 0;
-  for (const agent of agents) {
-    const status = agentStatus(agent);
-    counts.set(status, (counts.get(status) || 0) + 1);
-    if (!agent.parent_id) roots++;
+  const allGroups = hasData ? groupAgents(agents) : null;
+  const overviewWait = $('overview-agent-wait');
+  if (overviewWait) {
+    overviewWait.hidden = !hasData;
+    if (hasData) {
+      const waiting = allGroups.get('attention').length;
+      overviewWait.textContent = '대기 ' + waiting;
+      overviewWait.title = `마지막 조회 대기 ${waiting}개${agentData.truncated ? ' (일부 조회)' : ''}`;
+      overviewWait.setAttribute('aria-label', overviewWait.title);
+    }
   }
   stats.replaceChildren();
   if (hasData) {
-    const numbers = [['조회된 세션', agents.length], ['메인', roots], ['하위', agents.length - roots]];
-    for (const [status, label] of agentStatuses) {
-      if (status === 'notLoaded' || status === 'unknown') continue;
-      numbers.push([label, counts.get(status) || 0]);
-    }
-    numbers.push(['상태 미확인', (counts.get('notLoaded') || 0) + (counts.get('unknown') || 0)]);
-    for (const [label, count] of numbers) {
+    const numbers = [
+      ['all', '조회된 세션', agents.length],
+      ['attention', '대기', allGroups.get('attention').length],
+      ['active', '작업 중', allGroups.get('active').length],
+    ];
+    for (const [kind, label, count] of numbers) {
       const stat = node('div');
+      stat.dataset.agentStat = kind;
       stat.append(node('dt', label), node('dd', String(count)));
       stats.append(stat);
     }
   }
   const filter = $('agent-filter').value;
+  const inTree = $('agent-map').checked;
   const byId = new Map(agents.map(agent => [agent.id, agent]));
   const directMatches = new Set();
   const included = new Set();
@@ -306,23 +411,37 @@ function renderAgents() {
     let related = agent;
     while (related && !included.has(related.id)) {
       included.add(related.id);
-      related = byId.get(related.parent_id);
+      related = inTree ? byId.get(related.parent_id) : null;
     }
   }
   $('agent-visible').textContent = agents.length && filter !== 'all'
     ? `필터 일치 ${directMatches.size}개 / 조회 ${agents.length}개` : '';
-  $('agent-tree').classList.toggle('agent-map', $('agent-map').checked);
+  tree.classList.toggle('agent-map', inTree);
   const position = agent => agentOrder.get(agent.id) ?? agentOrder.size;
   const ordered = [...agents].sort((a, b) => position(a) - position(b));
   if (hasData) agentOrder = new Map(ordered.map((agent, index) => [agent.id, index]));
   const visible = ordered.filter(agent => included.has(agent.id));
-  if (hasData && !included.has(selectedAgent)) {
-    const waiting = visible.find(agent => directMatches.has(agent.id) && agentStatus(agent).startsWith('waiting'));
-    selectedAgent = (waiting || visible.find(agent => directMatches.has(agent.id)))?.id ?? null;
+  const groups = groupAgents(visible.filter(agent => directMatches.has(agent.id)));
+  const unobserved = groups.get('unobserved');
+  const hiddenUnobserved = !inTree && !unobservedExpanded && shouldFoldUnobserved(unobserved);
+  const selectable = [...groups.entries()]
+    .filter(([key]) => key !== 'unobserved' || !hiddenUnobserved)
+    .flatMap(([, members]) => members);
+  if (hasData && (!included.has(selectedAgent) || (hiddenUnobserved && unobserved.some(agent => agent.id === selectedAgent)))) {
+    selectedAgent = selectable[0]?.id ?? null;
+    mobileDetailOpen = false;
   }
   $('agent-layout').hidden = !visible.length;
-  renderAgentTree(visible, directMatches, byId);
-  renderAgentDetail(visible.length ? byId.get(selectedAgent) : null, byId);
+  if (tree.contains($('agent-detail'))) $('agent-layout').append($('agent-detail'));
+  tree.replaceChildren(inTree ? renderAgentTree(visible, directMatches, byId) : renderAgentGroups(groups, byId));
+  updateAgentSelection(byId);
+  if (focus.agentCard || focus.agentGroupToggle) {
+    const button = [...tree.querySelectorAll('[data-agent-card]')].find(card => card.dataset.agentCard === focus.agentCard);
+    const toggle = [...tree.querySelectorAll('[data-agent-group-toggle]')].find(summary =>
+      summary.dataset.agentGroupToggle === focus.agentGroupToggle);
+    const retained = button && !button.closest('details:not([open])') ? button : toggle;
+    (retained || (agents.length ? $('agent-filter') : $('tab-agents'))).focus({preventScroll: true});
+  }
 }
 
 function renderAgentHistory() {
@@ -393,6 +512,8 @@ function resetAgentObservation() {
   lastAgentSuccess = null;
   agentData = null;
   selectedAgent = null;
+  mobileDetailOpen = false;
+  unobservedExpanded = false;
   agentOrder.clear();
   clearAgentHistory();
   renderLastAgentSuccess();
@@ -514,6 +635,7 @@ function syncAgentPolling(force = false, refreshWorktrees = true) {
 
 $('agent-filter').onchange = renderAgents;
 $('agent-map').onchange = renderAgents;
+compactAgentViewport.addEventListener('change', renderAgents);
 $('agent-history-enabled').onchange = () => {
   if ($('agent-history-enabled').checked && agentData?.available) {
     observeAgentHistory(agentData.agents, lastAgentSuccess);
@@ -537,6 +659,10 @@ function setTab(tab) {
   }
   syncAgentPolling();
 }
+$('overview-agents')?.addEventListener('click', () => {
+  setTab('agents');
+  $('tab-agents').focus();
+});
 document.addEventListener('visibilitychange', () => syncAgentPolling());
 function renderDetail(p) {
   displayedProject = p.id;
@@ -545,6 +671,11 @@ function renderDetail(p) {
   $('empty-view').hidden = true;
   $('project-name').textContent = p.name; $('project-path').textContent = p.path; $('project-avatar').textContent = p.name.slice(0,1).toUpperCase(); $('updated-value').textContent = relativeDate(p.updated_at); $('updated-value').title = p.updated_at ? new Date(p.updated_at).toLocaleString('ko-KR') : ''; $('branch-value').textContent = p.git?.branch || 'Git 없음'; $('changed-value').textContent = p.git?.available ? p.git.changed_count + '개' : '—'; $('remaining-value').textContent = p.sections?.remaining?.length ? p.sections.remaining.length + '개' : (p.remaining_status === 'none' ? '0개' : '미기록'); $('summary-note').textContent = p.summary_note || ''; $('summary-note').hidden = !p.summary_note; $('git-tab-count').textContent = p.git?.changed_count || 0;
   const s = p.sections || {}; list('goal-list',s.goal,'goal'); list('remaining-list',s.remaining,'',p.remaining_status === 'none' ? '기록된 남은 작업이 없습니다.' : undefined); list('completed-list',s.completed,'completed'); list('progress-list',s.in_progress); $('progress-card').hidden = !s.in_progress?.length; list('blocked-list',s.blocked); $('blocked-card').hidden = !s.blocked?.length;
+  const goalPreview = $('goal-preview');
+  if (goalPreview) {
+    goalPreview.textContent = s.goal?.[0] || '';
+    goalPreview.hidden = !goalPreview.textContent;
+  }
   const commands = $('commands-list'); commands.replaceChildren(); (s.commands || []).forEach(command => {const block = node('div',undefined,'command-block'); const button = node('button','복사','button copy-button'); button.onclick = () => copyText(command); block.append(button,node('pre',command)); commands.append(block);}); if (!s.commands?.length) commands.append(node('p','HANDOFF.md의 ‘다음 실행 명령’에 명령을 기록해 주세요.','placeholder'));
   $('handoff-text').textContent = p.handoff_exists ? p.handoff : '이 폴더에 HANDOFF.md가 없습니다. 파일을 작성한 뒤 새로고침해 주세요.';
   $('git-branch').textContent = p.git?.branch || 'Git 없음'; $('git-message').replaceChildren(); const error = p.error || p.git?.error; if (error) $('git-message').append(node('p',error,'placeholder')); else if (!p.git?.available) $('git-message').append(node('p','이 폴더는 Git 저장소가 아닙니다.','placeholder')); else if (!p.git.changed_count) $('git-message').append(node('p','커밋되지 않은 변경사항이 없습니다.','placeholder'));

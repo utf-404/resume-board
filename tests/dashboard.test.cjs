@@ -22,7 +22,7 @@ async function holdResponse(page, pattern) {
   return { ready, release };
 }
 
-async function withDashboard(run) {
+async function withDashboard(run, { handoff } = {}) {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'resume-board-ui-'));
   const repo = path.resolve(__dirname, '..');
   const app = path.join(temp, 'board');
@@ -34,6 +34,7 @@ async function withDashboard(run) {
     for (const file of ['server.py', 'project_store.py', 'codex_agents.py', 'worktrees.py', 'static']) {
       await fs.cp(path.join(repo, file), path.join(app, file), { recursive: true });
     }
+    if (handoff) await fs.writeFile(path.join(app, 'HANDOFF.md'), handoff);
     server = spawn(process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3'),
       ['server.py', '--port', '0'], {
         cwd: app, stdio: ['ignore', 'pipe', 'inherit'],
@@ -60,6 +61,95 @@ async function withDashboard(run) {
   }
 }
 
+test('mobile overview keeps the first command and next action above the fold', async () => {
+  const repeated = '모바일 화면의 세부 조건을 확인한 뒤 긴 결과를 인계 문서에 남긴다.';
+  const handoff = [
+    '# 인계 문서',
+    '## 작업 목표와 완료 조건',
+    ...Array.from({ length: 9 }, (_, index) => `- 화면 개선 목표 ${index + 1}. ${repeated.repeat(3)}`),
+    '## 남은 작업 순서',
+    '- [ ] 모바일에서 첫 실행 경로 확인 [이슈](https://example.com/issues/1)',
+    '- [ ] \x60[예시](https://example.com/raw)\x60 [파일](file:///example)',
+    ...Array.from({ length: 15 }, (_, index) => `- [ ] 후속 작업 ${index + 1}. ${repeated}`),
+    '## 다음 실행 명령',
+    '```sh', './start.sh --port 8766', '```',
+  ].join('\n');
+  await withDashboard(async ({ page, url }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(url);
+    const action = page.locator('#remaining-list').getByText('모바일에서 첫 실행 경로 확인');
+    const command = page.locator('#commands-list').getByText('./start.sh --port 8766');
+    const copy = page.locator('#commands-list').getByRole('button', { name: '복사' }).first();
+    for (const item of [action, command, copy]) {
+      await item.waitFor();
+      const { y, height } = await item.boundingBox();
+      assert.ok(y >= 0 && y + height <= 844, `Expected ${await item.textContent()} above the fold, at ${y + height}px`);
+    }
+    assert.equal(await page.evaluate(() => scrollY), 0);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    const links = page.locator('#remaining-list a');
+    assert.equal(await links.count(), 1);
+    assert.equal(await links.first().textContent(), '이슈');
+    assert.equal(await links.first().getAttribute('href'), 'https://example.com/issues/1');
+  }, { handoff });
+});
+
+test('agent operations puts waiting first and keeps the mobile inspector by the selected row', async () => {
+  await withDashboard(async ({ page, url }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const root = { id: 'parent', parent_id: null, status: 'active' };
+    const waiting = { id: 'waiting', parent_id: root.id, nickname: '승인 담당', status: 'waitingOnApproval' };
+    const idle = { id: 'idle', parent_id: root.id, nickname: '작업 환경', status: 'idle' };
+    const history = Array.from({ length: 6 }, (_, index) => ({
+      id: `old-${index}`, parent_id: root.id, nickname: `이전 세션 ${index}`, status: 'notLoaded',
+    }));
+    let agents = [root, idle, ...history, waiting];
+    await page.route('**/agents', route => route.fulfill({ json: { available: true, agents } }));
+    await page.clock.install();
+    await page.goto(url);
+    const overviewWaiting = page.locator('#overview-agent-wait');
+    assert.equal(await overviewWaiting.isVisible(), false);
+    await page.getByRole('tab', { name: '에이전트' }).click();
+    const waitingButton = page.locator('[data-agent-card=waiting]');
+    await waitingButton.waitFor();
+    assert.equal(await page.locator('#agent-map').isChecked(), false);
+    assert.equal(await page.locator('#agent-tree > li').first().getAttribute('data-agent-group'), 'attention');
+    await page.getByRole('tab', { name: '작업 개요' }).click();
+    assert.equal(await overviewWaiting.textContent(), '대기 1');
+    assert.equal(await overviewWaiting.getAttribute('title'), '마지막 조회 대기 1개');
+    await page.locator('#overview-agents').click();
+    const work = page.locator('#agent-tree > li[data-agent-group=active]');
+    await waitingButton.waitFor();
+    await work.waitFor();
+    assert.ok((await waitingButton.boundingBox()).y < (await work.boundingBox()).y);
+    const detail = page.locator('#agent-detail');
+    assert.equal(await detail.isVisible(), false);
+    const archivedToggle = page.locator('[data-agent-group-toggle=unobserved]');
+    const archivedCard = page.locator('[data-agent-card=old-0]');
+    assert.equal(await archivedCard.isVisible(), false);
+    await archivedToggle.click();
+    await archivedCard.waitFor();
+
+    await waitingButton.focus();
+    await waitingButton.press('Enter');
+    await page.locator('#agent-detail-name').filter({ hasText: '승인 담당' }).waitFor();
+    assert.ok(await waitingButton.evaluate(el => el.nextElementSibling?.id === 'agent-detail'));
+    const cardBox = await waitingButton.boundingBox();
+    const detailBox = await detail.boundingBox();
+    assert.ok(detailBox.y >= cardBox.y + cardBox.height);
+    assert.ok(detailBox.y < cardBox.y + cardBox.height + 24);
+    assert.ok(detailBox.y < 844);
+
+    agents = [idle, { ...waiting, status: 'active' }, root, ...history];
+    await page.clock.runFor(4200);
+    await work.locator('[data-agent-card=waiting]').waitFor();
+    assert.equal(await page.locator('#agent-detail-status').textContent(), '작업 중');
+    assert.ok(await waitingButton.evaluate(el => el === document.activeElement && el.nextElementSibling?.id === 'agent-detail'));
+    await page.locator('#agent-map').check();
+    await page.locator('[data-agent-id=parent] [data-agent-id=waiting]').waitFor();
+  });
+});
+
 test('agents poll on demand and render observed states under the correct parent', async () => {
   await withDashboard(async ({ page, url }) => {
     const parent = { id: 'parent', parent_id: null, role: null, status: 'active', updated_at: null };
@@ -75,6 +165,7 @@ test('agents poll on demand and render observed states under the correct parent'
     await page.locator('#project-name').waitFor();
     assert.equal(requests, 0);
     await page.getByRole('tab', { name: '에이전트' }).click();
+    await page.locator('#agent-map').check();
     const nested = page.locator('[data-agent-id=parent] [data-agent-id=child]');
     await nested.getByText('승인 대기').waitFor();
     snapshot = { available: true, agents: [parent, { ...child, status: 'notLoaded' }] };
@@ -142,6 +233,7 @@ test('agent view filters a hierarchy, observes transitions and switches worktree
     await page.clock.install();
     await page.goto(url);
     await page.getByRole('tab', { name: '에이전트' }).click();
+    await page.locator('#agent-map').check();
     const nested = page.locator('#agent-tree [data-agent-id=parent] [data-agent-id=child]');
     await nested.getByText('작업 중').waitFor();
     assert.ok(await page.locator('#agent-observed').isVisible());
@@ -150,7 +242,6 @@ test('agent view filters a hierarchy, observes transitions and switches worktree
     assert.equal(await nested.count(), 1);
     assert.equal(await page.locator('#agent-tree [data-agent-id=older]').count(), 0);
     await page.locator('#agent-filter').selectOption('all');
-    await page.locator('#agent-map').check();
     assert.equal(await nested.count(), 1);
     const childCard = nested.getByRole('button');
     await childCard.focus();

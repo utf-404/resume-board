@@ -7,13 +7,17 @@
   <title>Resume Board · 작업 이어가기</title>
   <script src="/theme.js"></script>
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/agent-operations.css">
   <script src="/app.js" defer></script>
 </head>
 <body>
 <aside class="sidebar" aria-label="워크스페이스">
-  <a class="brand" href="/" aria-label="Resume Board 홈">
-    <span class="brand-icon" aria-hidden="true"></span><span>Resume <strong>Board</strong></span>
-  </a>
+  <div class="sidebar-header">
+    <a class="brand" href="/" aria-label="Resume Board 홈">
+      <span class="brand-icon" aria-hidden="true"></span><span>Resume <strong>Board</strong></span>
+    </a>
+    <button type="button" class="button add-project" id="add-project"><span aria-hidden="true">+</span> 프로젝트 등록</button>
+  </div>
   <div class="sidebar-heading"><span>프로젝트</span><span id="project-count">0</span></div>
   <div class="search">
     <span class="search-icon" aria-hidden="true"></span>
@@ -21,7 +25,6 @@
   </div>
   <nav id="project-list" aria-label="프로젝트 목록"></nav>
   <p id="no-results" class="placeholder" role="status" hidden>일치하는 프로젝트가 없습니다.</p>
-  <button type="button" class="button add-project" id="add-project"><span aria-hidden="true">+</span> 프로젝트 등록</button>
   <div class="sidebar-bottom"><span class="live-dot" aria-hidden="true"></span> 내 컴퓨터에서 실행 중</div>
 </aside>
 <main>
@@ -54,12 +57,6 @@
         </div>
       </div>
 
-      <dl class="stats">
-        <div><dt>마지막 인계</dt><dd id="updated-value">—</dd></div>
-        <div><dt>현재 브랜치</dt><dd id="branch-value">—</dd></div>
-        <div><dt>변경 파일</dt><dd id="changed-value">—</dd></div>
-        <div><dt>남은 작업</dt><dd id="remaining-value">—</dd></div>
-      </dl>
       <div class="tabs" role="tablist" aria-label="프로젝트 상세">
         <button type="button" role="tab" id="tab-overview" aria-controls="panel-overview" aria-selected="true" data-tab="overview">작업 개요</button>
         <button type="button" role="tab" id="tab-handoff" aria-controls="panel-handoff" aria-selected="false" tabindex="-1" data-tab="handoff">인계 기록</button>
@@ -68,18 +65,29 @@
       </div>
 
       <div id="panel-overview" role="tabpanel" aria-labelledby="tab-overview">
-        <p id="summary-note" class="summary-note" hidden></p>
+        <div class="resume-heading">
+          <h2>작업 이어가기</h2>
+          <button type="button" id="overview-agents" class="button resume-agent-link">
+            에이전트 보기 <span id="overview-agent-wait" title="마지막 조회 기준" hidden></span>
+          </button>
+        </div>
+        <dl class="stats">
+          <div><dt>브랜치</dt><dd id="branch-value">—</dd></div>
+          <div><dt>변경 파일</dt><dd id="changed-value">—</dd></div>
+          <div><dt>남은 작업</dt><dd id="remaining-value">—</dd></div>
+          <div><dt>마지막 인계</dt><dd id="updated-value">—</dd></div>
+        </dl>
+        <details class="goal-card">
+          <summary><span>작업 목표</span><span id="goal-preview" hidden></span></summary>
+          <div id="goal-list"></div>
+          <p id="summary-note" class="summary-note" hidden></p>
+        </details>
         <div class="overview-grid">
-          <div class="overview-column">
-            <article class="card goal-card"><h2>작업 목표</h2><div id="goal-list"></div></article>
-            <article class="card"><h2>다음 할 일</h2><div id="remaining-list"></div></article>
-            <article class="card" id="progress-card" hidden><h2>진행 상황</h2><div id="progress-list"></div></article>
-            <article class="card" id="blocked-card" hidden><h2>확인이 필요한 부분</h2><div id="blocked-list"></div></article>
-          </div>
-          <div class="overview-column">
-            <article class="card command-card"><h2>다음 실행 명령</h2><div id="commands-list"></div></article>
-            <article class="card"><h2>완료한 작업</h2><div id="completed-list"></div></article>
-          </div>
+          <article class="card command-card"><h2>다음 실행 명령</h2><div id="commands-list"></div></article>
+          <article class="card next-card"><h2>다음 할 일</h2><div id="remaining-list"></div></article>
+          <article class="card" id="progress-card" hidden><h2>진행 상황</h2><div id="progress-list"></div></article>
+          <article class="card" id="blocked-card" hidden><h2>확인이 필요한 부분</h2><div id="blocked-list"></div></article>
+          <article class="card"><h2>완료한 작업</h2><div id="completed-list"></div></article>
         </div>
       </div>
 
@@ -111,7 +119,7 @@
               <option value="systemError">시스템 오류</option>
               <option value="unobserved">상태 미확인</option>
             </select>
-            <label class="view-toggle"><input id="agent-map" type="checkbox" checked> 관계도 보기</label>
+            <label class="view-toggle"><input id="agent-map" type="checkbox"> 관계도 보기</label>
           </div>
           <details id="agent-worktrees" hidden>
             <summary>워크트리 포함</summary>
@@ -125,7 +133,7 @@
         </div>
         <p id="agent-visible" class="agent-secondary" aria-live="polite"></p>
         <div id="agent-layout" class="agent-layout" hidden>
-          <div class="agent-canvas"><ul id="agent-tree" aria-label="에이전트 계층"></ul></div>
+          <div class="agent-canvas"><ul id="agent-tree" aria-label="에이전트 세션"></ul></div>
           <section id="agent-detail" class="card agent-detail" aria-label="선택한 에이전트" hidden>
             <div class="agent-detail-heading">
               <span id="agent-detail-symbol" class="agent-symbol" aria-hidden="true"></span>

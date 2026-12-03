@@ -1,0 +1,81 @@
+/* In the operations view, group headings and status carry the visual weight. */
+.agents-overview {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 16px;
+  padding: 11px 14px;
+}
+.agents-overview .card-heading { justify-content: start; gap: 4px 12px; }
+.agents-overview #agent-message { flex-basis: 100%; order: 1; margin-top: 3px; }
+.agents-overview .agent-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 16px;
+  margin: 0;
+}
+.agents-overview .agent-stats > div { display: inline-flex; align-items: baseline; gap: 5px; }
+.agents-overview .agent-stats dt { white-space: nowrap; }
+.agents-overview .agent-stats dd { margin: 0; font-size: .94rem; }
+.agents-overview .agent-stats [data-agent-stat="attention"] dd { color: var(--amber); }
+
+.agent-toolbar { margin-block: 9px 6px; align-items: center; }
+.agent-canvas:has(#agent-tree:not(.agent-map)) {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 0;
+}
+#agent-tree > .agent-group { margin: 0; }
+#agent-tree > .agent-group + .agent-group { border-top: 1px solid var(--line); }
+.agent-group-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  margin: 0;
+  padding: 8px 10px;
+  font-size: .84rem;
+  font-weight: 650;
+  color: var(--muted);
+}
+.agent-group[data-agent-group="attention"] .agent-group-heading { color: var(--amber); }
+.agent-group[data-agent-group="error"] .agent-group-heading { color: var(--error); }
+.agent-group-count { font: .78rem var(--mono); }
+.agent-group-fold > summary { display: list-item; }
+.agent-group-fold > summary .agent-group-count { margin-inline-start: 7px; }
+#agent-tree:not(.agent-map) .agent-group-list {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+#agent-tree:not(.agent-map) .agent-group-list > li { margin: 0; }
+#agent-tree:not(.agent-map) .agent-group-list > li + li { border-top: 1px solid var(--line); }
+#agent-tree:not(.agent-map) .agent-row {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  min-height: 45px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 0;
+  background: var(--surface);
+}
+#agent-tree:not(.agent-map) .agent-row:hover { background: var(--surface-soft); }
+#agent-tree:not(.agent-map) .agent-row[aria-pressed="true"] {
+  background: var(--teal-bg);
+  box-shadow: inset 3px 0 var(--teal);
+}
+#agent-tree:not(.agent-map) .agent-row .agent-status { grid-column: auto; }
+#agent-tree:not(.agent-map) .agent-symbol { width: 32px; height: 32px; }
+#agent-tree:not(.agent-map) .agent-symbol::before { inset: 8px; }
+#agent-tree:not(.agent-map) .agent-symbol[data-role="research"]::after,
+#agent-tree:not(.agent-map) .agent-symbol[data-role="other"]::before { inset: 14px; }
+.agent-canvas:has(.agent-group) { overflow: clip; }
+#agent-tree:not(.agent-map) .agent-row:focus-visible, .agent-group-fold > summary:focus-visible { outline-offset: -3px; }
+.agent-layout > .agent-detail { position: sticky; top: 8px; }
+
+@media (max-width: 590px) {
+  .agents-overview { padding: 8px 11px; }
+  .agents-overview .agent-stats { gap: 4px 11px; }
+  #agent-tree .agent-detail { margin: 4px 8px 8px; padding: 9px; border-radius: 8px; }
+  #agent-tree .agent-detail .agent-detail-heading { margin-bottom: 4px; }
+  #agent-tree .agent-detail dl { margin-top: 8px; }
+}
