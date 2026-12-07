@@ -12,7 +12,7 @@
     preference = value === 'light' || value === 'dark' ? value : 'system';
     const resolved = preference === 'system' ? (system.matches ? 'dark' : 'light') : preference;
     root.dataset.theme = resolved;
-    themeColor.setAttribute('content', resolved === 'dark' ? '#171d20' : '#f2f3ee');
+    themeColor.setAttribute('content', resolved === 'dark' ? '#1b1815' : '#f6f2eb');
     if (picker) picker.value = preference;
   }
 

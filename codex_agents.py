@@ -19,6 +19,8 @@ SOURCE_KINDS = ['cli', 'vscode', 'exec', 'appServer', 'subAgent', 'subAgentRevie
 PAGE_SIZE = 50
 MAX_PAGES = 12
 MAX_AGENTS = 200
+MAX_ACTIVITY_AGENTS = 8
+ACTIVITY_PAGE_SIZE = 6
 MAX_WORKTREE_PATHS = 32
 MAX_MESSAGE = 4 * 1024 * 1024
 ACTIVE_STATUSES = {'active', 'waitingOnApproval', 'waitingOnUserInput'}
@@ -174,16 +176,144 @@ def _agent(row):
     if not role and isinstance(agent_path, str):
         role = agent_path.rstrip('/').rsplit('/', 1)[-1]
     nickname = row.get('agentNickname') or spawn.get('agent_nickname')
-    return dict(id=row['id'], parent_id=parent_id if isinstance(parent_id, str) else None,
-                role=role if isinstance(role, str) else None,
-                nickname=nickname if isinstance(nickname, str) else None,
-                status=kind, updated_at=updated_at, cwd=row.get('cwd'))
+    agent = dict(id=row['id'], parent_id=parent_id if isinstance(parent_id, str) else None,
+                 role=role if isinstance(role, str) else None,
+                 nickname=nickname if isinstance(nickname, str) else None,
+                 status=kind, updated_at=updated_at, cwd=row.get('cwd'))
+    name = row.get('name')
+    if isinstance(name, str):
+        title = ' '.join(''.join(c if c.isprintable() else ' ' for c in name).split())
+        if title:
+            agent['title'] = title if len(title) <= 120 else title[:119].rstrip() + '…'
+    return agent
 
 
 def _snapshot(agents, *, available=True, truncated=False, diagnostic=None):
     return dict(available=available, agents=list(agents), truncated=truncated,
                 observed_at=datetime.now(timezone.utc).isoformat() if available else None,
                 diagnostic=diagnostic, error=DIAGNOSTICS.get(diagnostic))
+
+
+_ITEM_ACTIONS = {
+    'commandExecution': ('command', '터미널 명령 실행'),
+    'fileChange': ('edit', '파일 변경'),
+    'webSearch': ('search', '웹 검색'),
+    'mcpToolCall': ('tool', 'MCP 도구 호출'),
+    'dynamicToolCall': ('tool', '도구 호출'),
+    'collabAgentToolCall': ('delegate', '에이전트 협업'),
+    'subAgentActivity': ('delegate', '하위 에이전트 활동'),
+    'plan': ('plan', '작업 계획 작성'),
+    'agentMessage': ('response', '응답 작성'),
+    'enteredReviewMode': ('review', '검토 시작'),
+    'exitedReviewMode': ('review', '검토 종료'),
+    'imageView': ('image', '이미지 확인'),
+    'imageGeneration': ('image', '이미지 생성'),
+}
+
+_COLLAB_ACTIONS = {
+    'spawnAgent': '하위 에이전트 시작', 'sendInput': '에이전트에 작업 전달',
+    'followupTask': '후속 작업 배정', 'sendMessage': '에이전트에 메시지 전달',
+    'wait': '에이전트 결과 대기', 'listAgents': '에이전트 목록 조회',
+    'resumeAgent': '에이전트 재개', 'interruptAgent': '에이전트 중단', 'closeAgent': '에이전트 종료',
+}
+
+
+def _item_activity(item, cwd, running):
+    kind = item.get('type')
+    if not isinstance(kind, str) or kind not in _ITEM_ACTIONS:
+        return None
+    category, label = _ITEM_ACTIONS[kind]
+    filename = None
+    if kind == 'commandExecution':
+        actions = item.get('commandActions')
+        if isinstance(actions, list) and len(actions) == 1 and isinstance(actions[0], dict):
+            action = actions[0]
+            if action.get('type') == 'read':
+                label = '파일 읽기'
+                # Relative command paths refer to the command cwd, which may differ
+                # from the project root. Only display unambiguous basenames.
+                filename = action.get('path')
+                if isinstance(filename, str) and not os.path.isabs(filename) and item.get('cwd') != cwd:
+                    filename = None
+            elif action.get('type') == 'search':
+                category, label = 'search', '코드 검색'
+            elif action.get('type') == 'listFiles':
+                label = '파일 목록 조회'
+    elif kind == 'fileChange':
+        changes = item.get('changes')
+        if isinstance(changes, list) and changes:
+            if len(changes) == 1 and isinstance(changes[0], dict):
+                filename = changes[0].get('path')
+            elif len(changes) > 1:
+                label = f'파일 {len(changes)}개 변경'
+    elif kind == 'collabAgentToolCall' and isinstance(item.get('tool'), str):
+        label = _COLLAB_ACTIONS.get(item['tool'], label)
+    elif kind == 'subAgentActivity':
+        event = item.get('kind')
+        if isinstance(event, str):
+            label = {'started': '하위 에이전트 시작', 'interacted': '하위 에이전트와 통신',
+                     'completed': '하위 에이전트 완료', 'interrupted': '하위 에이전트 중단'}.get(event, label)
+    if isinstance(filename, str) and filename and len(filename) <= 4096:
+        target = Path(os.path.normpath(Path(cwd) / filename))
+        if (target.is_relative_to(cwd) and len(target.name) <= 80 and target.name
+                and all(c.isalnum() or c in ' ._-' for c in target.name)):
+            label += f' · {target.name}'
+    return dict(kind=category, label=label, current=running and item.get('status') == 'inProgress')
+
+
+def _latest_activity(connection, agent):
+    turns = connection.call('thread/turns/list', dict(threadId=agent['id'], limit=1,
+                            sortDirection='desc', itemsView='notLoaded')).get('data')
+    if not isinstance(turns, list) or len(turns) != 1 or not isinstance(turns[0], dict):
+        return None
+    turn = turns[0]
+    turn_id = turn.get('id')
+    if not isinstance(turn_id, str) or not turn_id:
+        return None
+    entries = connection.call('thread/items/list', dict(
+        threadId=agent['id'], turnId=turn_id, sortDirection='desc', limit=ACTIVITY_PAGE_SIZE,
+        deferOutput=dict(commandExecution=True, mcpToolCall=True))).get('data')
+    if not isinstance(entries, list) or len(entries) > ACTIVITY_PAGE_SIZE:
+        return None
+    running = agent['status'] == 'active' and turn.get('status') == 'inProgress'
+    last_action = None
+    last_response = None
+    for entry in entries:
+        if not isinstance(entry, dict) or entry.get('turnId') != turn_id:
+            continue
+        item = entry.get('item')
+        if isinstance(item, dict):
+            activity = _item_activity(item, agent['cwd'], running and entry.get('completedAtMs') is None)
+            if not activity:
+                continue
+            if activity['current']:
+                return activity
+            # A final chat reply often follows the actual work in the same turn.
+            if activity['kind'] == 'response':
+                last_response = last_response or activity
+            elif last_action is None:
+                last_action = activity
+    return last_action or last_response
+
+
+def _with_activities(connection, snapshot):
+    # Only query IDs already returned by the project/account-filtered list.
+    agents = sorted(snapshot['agents'], key=lambda a: (a['status'] not in ACTIVE_STATUSES,
+                                                      a['status'] == 'notLoaded'))
+    for agent in agents[:MAX_ACTIVITY_AGENTS]:
+        if monotonic() >= connection.deadline:
+            break
+        try:
+            activity = _latest_activity(connection, agent)
+        except _RpcError as exc:
+            if exc.code == -32601:
+                break
+            continue  # This thread's history store may not support pagination.
+        except (ValueError, OSError):
+            break  # Preserve the completed metadata snapshot if the connection fails.
+        if activity:
+            agent['activity'] = activity
+    return snapshot
 
 
 def _list_agents(connection, path, paths=()):
@@ -274,8 +404,34 @@ def _discover_daemon():
     return future.result()
 
 
+def _connect_windows_unix(sock, address):
+    """Connect a Winsock AF_UNIX socket when CPython lacks its address converter."""
+    import ctypes
+    import errno
+    import select
+
+    path = address.encode('utf-8')
+    if b'\0' in path or len(path) >= 108:
+        raise ValueError('Invalid local socket path')
+    sockaddr = struct.pack('=H108s', 1, path)  # Windows SOCKADDR_UN
+    winsock = ctypes.WinDLL('Ws2_32')
+    connect = winsock.connect
+    connect.argtypes = [ctypes.c_size_t, ctypes.c_void_p, ctypes.c_int]
+    if connect(sock.fileno(), sockaddr, len(sockaddr)) == 0:
+        return
+    error = winsock.WSAGetLastError()
+    if error == errno.WSAEWOULDBLOCK:
+        _, ready, failed = select.select([], [sock], [sock], sock.gettimeout())
+        if not ready and not failed:
+            raise TimeoutError
+        error = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+    if error:
+        raise ctypes.WinError(error)
+
+
 def observe_agents(path, paths=()):
-    if not hasattr(socket, 'AF_UNIX'):
+    family = getattr(socket, 'AF_UNIX', None)
+    if family is None and os.name != 'nt':
         return _snapshot((), available=False, diagnostic='socket_unsupported')
     try:
         raw = _discover_daemon()
@@ -294,13 +450,17 @@ def observe_agents(path, paths=()):
         address = daemon.get('socketPath')
         if not isinstance(address, str) or not os.path.isabs(address):
             return _snapshot((), available=False, diagnostic='socket_unsupported')
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        with socket.socket(family or 1, socket.SOCK_STREAM) as sock:
             sock.settimeout(2)
-            sock.connect(address)
+            if family is None:
+                _connect_windows_unix(sock, address)
+            else:
+                sock.connect(address)
             connection = _Connection(sock)
             connection.handshake()
-            return _list_agents(connection, str(Path(path).resolve()),
-                                tuple(str(Path(p).resolve()) for p in paths))
+            snapshot = _list_agents(connection, str(Path(path).resolve()),
+                                    tuple(str(Path(p).resolve()) for p in paths))
+            return _with_activities(connection, snapshot)
     except TimeoutError:
         return _snapshot((), available=False, diagnostic='timeout')
     except OSError:

@@ -1,39 +1,45 @@
-/* In the operations view, group headings and status carry the visual weight. */
+#panel-agents {
+  --agent-gap: 8px;
+  --panel-inset: clamp(12px, 1.5vw, 18px);
+  --card-track: 18rem;
+}
+.agents-overview, .agent-canvas, .agent-detail, .agent-history {
+  padding: var(--panel-inset);
+}
 .agents-overview {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 6px 16px;
-  padding: 11px 14px;
 }
 .agents-overview .card-heading { justify-content: start; gap: 4px 12px; }
 .agents-overview #agent-message { flex-basis: 100%; order: 1; margin-top: 3px; }
 .agents-overview .agent-stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px 16px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--agent-gap);
   margin: 0;
 }
-.agents-overview .agent-stats > div { display: inline-flex; align-items: baseline; gap: 5px; }
+.agents-overview .agent-stats > div { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
 .agents-overview .agent-stats dt { white-space: nowrap; }
 .agents-overview .agent-stats dd { margin: 0; font-size: .94rem; }
 .agents-overview .agent-stats [data-agent-stat="attention"] dd { color: var(--amber); }
 
-.agent-toolbar { margin-block: 9px 6px; align-items: center; }
+.agent-toolbar { padding: var(--agent-gap) var(--panel-inset); align-items: center; gap: var(--agent-gap); }
+#agent-worktrees[open] { flex-basis: 100%; }
+#agent-visible { padding-inline: var(--panel-inset); }
 .agent-canvas:has(#agent-tree:not(.agent-map)) {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  padding: 0;
+  background: var(--surface-soft);
 }
 #agent-tree > .agent-group { margin: 0; }
-#agent-tree > .agent-group + .agent-group { border-top: 1px solid var(--line); }
+#agent-tree > .agent-group + .agent-group { margin-top: 7px; }
 .agent-group-heading {
   display: flex;
   align-items: baseline;
   gap: 7px;
   margin: 0;
-  padding: 8px 10px;
+  padding: 4px 4px 7px;
   font-size: .84rem;
   font-weight: 650;
   color: var(--muted);
@@ -44,38 +50,128 @@
 .agent-group-fold > summary { display: list-item; }
 .agent-group-fold > summary .agent-group-count { margin-inline-start: 7px; }
 #agent-tree:not(.agent-map) .agent-group-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--card-track)), 1fr));
+  gap: var(--agent-gap);
   margin: 0;
   padding: 0;
   border: 0;
 }
 #agent-tree:not(.agent-map) .agent-group-list > li { margin: 0; }
-#agent-tree:not(.agent-map) .agent-group-list > li + li { border-top: 1px solid var(--line); }
-#agent-tree:not(.agent-map) .agent-row {
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  min-height: 45px;
-  padding: 6px 10px;
-  border: 0;
-  border-radius: 0;
+.agent-row {
+  position: relative;
+  display: grid;
+  grid-template: "desk identity" 46px "status identity" auto / 7rem minmax(0, 1fr);
+  align-items: center;
+  gap: 4px var(--agent-gap);
+  width: 100%;
+  min-width: 0;
+  padding: 9px;
+  text-align: start;
+  border: 1px solid var(--line);
+  border-radius: 9px;
   background: var(--surface);
 }
 #agent-tree:not(.agent-map) .agent-row:hover { background: var(--surface-soft); }
 #agent-tree:not(.agent-map) .agent-row[aria-pressed="true"] {
-  background: var(--teal-bg);
-  box-shadow: inset 3px 0 var(--teal);
+  background: var(--highlight-bg);
+  border-color: var(--highlight);
+  box-shadow: none;
 }
-#agent-tree:not(.agent-map) .agent-row .agent-status { grid-column: auto; }
-#agent-tree:not(.agent-map) .agent-symbol { width: 32px; height: 32px; }
-#agent-tree:not(.agent-map) .agent-symbol::before { inset: 8px; }
-#agent-tree:not(.agent-map) .agent-symbol[data-role="research"]::after,
-#agent-tree:not(.agent-map) .agent-symbol[data-role="other"]::before { inset: 14px; }
-.agent-canvas:has(.agent-group) { overflow: clip; }
+.agent-row > .agent-workstation { grid-area: desk; justify-self: center; }
+.agent-row > .agent-status { grid-area: status; justify-self: center; white-space: nowrap; }
+.agent-row > .agent-identity {
+  grid-area: identity;
+  align-self: start;
+  grid-template-rows: 1.5rem 1.25rem 2.4rem;
+}
+.agent-identity strong, .agent-identity small {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.agent-identity .agent-task {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  line-height: 1.2rem; overflow: hidden;
+}
+/* Branches use the gutter so every node retains the same card width. */
+#agent-tree.agent-map { padding-inline-start: 26px; }
+#agent-tree.agent-map ul { position: relative; --branch: 24px; margin-block-start: var(--agent-gap); }
+#agent-tree.agent-map ul ul { --branch: 16px; }
+#agent-tree.agent-map ul ul ul { --branch: 8px; }
+.agent-map ul::before {
+  content: ''; position: absolute; inset-inline-start: calc(-1 * var(--branch));
+  inset-block-start: calc(-1 * var(--agent-gap)); width: calc(var(--branch) + 8px);
+  border-block-start: 1px solid var(--control-line);
+}
+#agent-tree.agent-map ul > li { position: relative; }
+#agent-tree.agent-map ul > li + li { margin-block-start: var(--agent-gap); }
+.agent-map ul > li:not(:last-child)::before, .agent-map ul > li > .agent-row::before {
+  content: ''; position: absolute; inset-inline-start: calc(-1 * var(--branch));
+  inset-block-start: calc(-1 * var(--agent-gap)); border-inline-start: 1px solid var(--control-line);
+}
+.agent-map ul > li:not(:last-child)::before { inset-block-end: 0; }
+.agent-map ul > li > .agent-row::before {
+  width: var(--branch); inset-block-end: 50%; border-block-end: 1px solid var(--control-line);
+}
+.agent-task { overflow-wrap: anywhere; color: var(--ink); font-size: .84rem; }
+#agent-detail-activity { margin-top: 10px; padding: 8px 10px; background: var(--surface-soft); border-radius: 6px; }
+.agent-workstation {
+  --desk-ink: var(--muted);
+  position: relative; display: inline-block; flex: none; width: 64px; height: 46px;
+  color: var(--desk-ink); background: var(--surface-soft); border-radius: 8px;
+}
+.agent-workstation[data-state="active"] { --desk-ink: var(--active); background: var(--active-bg); }
+.agent-workstation[data-state^="waiting"] { --desk-ink: var(--amber); background: var(--amber-bg); }
+.agent-workstation[data-state="systemError"] { --desk-ink: var(--error); background: var(--error-bg); }
+.agent-workstation::before {
+  content: ''; position: absolute; left: 4px; right: 4px; bottom: 6px; height: 3px;
+  border-radius: 2px; background: currentColor;
+}
+.agent-workstation::after {
+  content: ''; position: absolute; left: 25px; bottom: 10px; width: 12px; height: 3px;
+  border-radius: 2px; background: currentColor; transform: skew(-20deg);
+}
+.desk-bot {
+  position: absolute; top: 11px; left: 8px; width: 19px; height: 16px;
+  border: 2px solid currentColor; border-radius: 7px 7px 5px 5px; background: var(--surface);
+}
+.desk-bot::before {
+  content: ''; position: absolute; top: 5px; left: 5px; width: 3px; height: 3px;
+  background: currentColor; box-shadow: 6px 0 currentColor;
+}
+.desk-bot::after {
+  content: ''; position: absolute; top: 14px; left: 1px; width: 14px; height: 8px;
+  border-radius: 4px 6px 2px 2px; background: currentColor;
+}
+.desk-screen {
+  position: absolute; top: 8px; right: 5px; width: 26px; height: 21px;
+  display: grid; place-content: center; border: 2px solid currentColor; border-radius: 4px;
+  background: var(--surface);
+}
+.desk-screen::after {
+  content: ''; position: absolute; top: 100%; left: 9px; width: 5px; height: 7px;
+  background: currentColor;
+}
+.desk-screen .agent-symbol { transform: scale(.64); color: inherit; background: transparent; }
+.agent-workstation[data-state^="waiting"] .desk-bot { transform: translateY(-2px) rotate(-7deg); }
+@media (prefers-reduced-motion: no-preference) {
+  .agent-workstation[data-state="active"] .desk-bot { animation: desk-look 2.6s ease-in-out infinite; }
+  .agent-workstation[data-state="active"]:is([data-activity="edit"], [data-activity="command"], [data-activity="response"])::after {
+    animation: desk-keypress .85s steps(2, end) infinite;
+  }
+}
+@keyframes desk-look { 50% { transform: translate(1px, 1px) rotate(4deg); } }
+@keyframes desk-keypress { 50% { transform: translateY(1px) skew(-20deg); } }
 #agent-tree:not(.agent-map) .agent-row:focus-visible, .agent-group-fold > summary:focus-visible { outline-offset: -3px; }
-.agent-layout > .agent-detail { position: sticky; top: 8px; }
+.agent-layout > .agent-detail { position: sticky; top: calc(var(--topbar-height) + 12px); }
+
+@media (max-width: 760px) {
+  .agent-layout > .agent-detail { top: 8px; }
+}
 
 @media (max-width: 590px) {
-  .agents-overview { padding: 8px 11px; }
-  .agents-overview .agent-stats { gap: 4px 11px; }
-  #agent-tree .agent-detail { margin: 4px 8px 8px; padding: 9px; border-radius: 8px; }
+  .agents-overview .agent-stats { width: 100%; }
+  #agent-tree:not(.agent-map) .agent-group-list { grid-template-columns: minmax(0, 1fr); }
+  #agent-tree .agent-detail { margin: 4px 0 var(--agent-gap); padding: var(--panel-inset); border-radius: 9px; }
   #agent-tree .agent-detail .agent-detail-heading { margin-bottom: 4px; }
   #agent-tree .agent-detail dl { margin-top: 8px; }
 }

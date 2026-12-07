@@ -275,13 +275,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_json(self, value, status=200):
         body = json.dumps(value, ensure_ascii=False).encode()
+        self.send_body(body, 'application/json; charset=utf-8', status)
+
+    def send_body(self, body, content_type, status=200, *, static=False):
         self.send_response(status)
-        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(len(body)))
-        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Cache-Control', 'no-cache' if static else 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
-        self.end_headers()
-        self.wfile.write(body)
+        if static:
+            self.send_header('Content-Security-Policy', "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+        try:
+            self.end_headers()
+            self.wfile.write(body)
+        except ConnectionError:
+            # The browser may cancel an in-flight poll when switching tabs.
+            self.close_connection = True
 
     def trusted_request(self):
         expected_port = self.server.server_port
@@ -332,17 +341,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({'error': '파일을 찾을 수 없습니다.'}, 404)
         try:
             body = candidate.read_bytes()
-            mime = mimetypes.guess_type(candidate.name)[0] or 'application/octet-stream'
-            self.send_response(200)
-            self.send_header('Content-Type', mime + ('; charset=utf-8' if mime.startswith('text/') or mime == 'application/javascript' else ''))
-            self.send_header('Content-Length', str(len(body)))
-            self.send_header('Cache-Control', 'no-cache')
-            self.send_header('X-Content-Type-Options', 'nosniff')
-            self.send_header('Content-Security-Policy', "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
-            self.end_headers()
-            self.wfile.write(body)
         except OSError:
-            self.send_json({'error': '파일을 읽을 수 없습니다.'}, 500)
+            return self.send_json({'error': '파일을 읽을 수 없습니다.'}, 500)
+        mime = mimetypes.guess_type(candidate.name)[0] or 'application/octet-stream'
+        if mime.startswith('text/') or mime == 'application/javascript':
+            mime += '; charset=utf-8'
+        self.send_body(body, mime, static=True)
 
     def find_project(self, identifier):
         return next((entry for entry in self.server.store.list() if entry['id'] == identifier), None)

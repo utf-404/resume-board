@@ -5,8 +5,19 @@ let selected = localStorage.getItem('resume-selected');
 let currentTab = 'overview', toastTimer;
 let listRequest = 0, detailRequest = 0;
 let displayedProject = null;
-function node(tag, text, className) { const el = document.createElement(tag); if (text !== undefined) el.textContent = text; if (className) el.className = className; return el; }
-function toast(message) { $('toast').textContent = message; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 4200); }
+function node(tag, text, className) {
+  const element = document.createElement(tag);
+  if (text !== undefined) element.textContent = text;
+  if (className) element.className = className;
+  return element;
+}
+function toast(message) {
+  const element = $('toast');
+  element.textContent = message;
+  element.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { element.hidden = true; }, 4200);
+}
 async function api(path, method = 'GET', body, signal) {
   const response = await fetch(path, {
     method, signal,
@@ -18,7 +29,16 @@ async function api(path, method = 'GET', body, signal) {
   return data;
 }
 const active = () => projects.find(p => p.id === selected);
-function relativeDate(value) { if (!value) return '기록 없음'; const date = new Date(value); if (isNaN(date)) return '확인 불가'; const minutes = Math.max(0, Math.floor((Date.now()-date.getTime())/60000)); if (minutes < 1) return '방금 전'; if (minutes < 60) return `${minutes}분 전`; if (minutes < 1440) return `${Math.floor(minutes/60)}시간 전`; return `${Math.floor(minutes/1440)}일 전`; }
+function relativeDate(value) {
+  if (!value) return '기록 없음';
+  const timestamp = new Date(value).getTime();
+  if (Number.isNaN(timestamp)) return '확인 불가';
+  const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60000));
+  if (minutes < 1) return '방금 전';
+  if (minutes < 60) return `${minutes}분 전`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)}시간 전`;
+  return `${Math.floor(minutes / 1440)}일 전`;
+}
 function selectProject(id) {
   selected = id;
   if (id) localStorage.setItem('resume-selected', id);
@@ -27,7 +47,6 @@ function selectProject(id) {
 
 function markSelection(button) {
   const current = button.dataset.id === selected;
-  button.classList.toggle('active', current);
   if (current) button.setAttribute('aria-current', 'true');
   else button.removeAttribute('aria-current');
 }
@@ -72,7 +91,7 @@ function taskText(text) {
       link.rel = 'noopener noreferrer';
       label.append(link);
     } else {
-      label.append(match[0]);
+      label.append(node('code', match[0].slice(1, -1)));
     }
     offset = match.index + match[0].length;
   }
@@ -101,7 +120,26 @@ function list(id, items, type = '', emptyMessage) {
   }
   target.append(ul);
 }
-async function copyText(text) { try { await navigator.clipboard.writeText(text); toast('실행 명령을 복사했습니다.'); } catch { const input = node('textarea',text); document.body.append(input); input.select(); const ok = document.execCommand('copy'); input.remove(); toast(ok ? '실행 명령을 복사했습니다.' : '복사할 수 없습니다. 명령을 직접 선택해 주세요.'); } }
+async function copyText(text) {
+  let copied = true;
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const previousFocus = document.activeElement;
+    const input = node('textarea', text);
+    document.body.append(input);
+    try {
+      input.select();
+      copied = document.execCommand('copy');
+    } catch {
+      copied = false;
+    } finally {
+      input.remove();
+      previousFocus?.focus({preventScroll: true});
+    }
+  }
+  toast(copied ? '실행 명령을 복사했습니다.' : '복사할 수 없습니다. 명령을 직접 선택해 주세요.');
+}
 const agentStatuses = new Map([
   ['active', '작업 중'],
   ['waitingOnApproval', '승인 대기'],
@@ -112,13 +150,8 @@ const agentStatuses = new Map([
   ['unknown', '상태 미확인'],
 ]);
 
-const agentDiagnostics = new Map([
-  ['cli_missing', 'Codex CLI를 찾을 수 없습니다. Codex 설치 경로를 확인해 주세요.'],
+const legacyAgentDiagnostics = new Map([
   ['daemon_stopped', 'Codex 앱 서버가 중지되어 있습니다. 앱 서버를 실행한 뒤 다시 조회해 주세요.'],
-  ['socket_unsupported', '이 환경에서는 Codex 로컬 소켓 연결을 사용할 수 없습니다.'],
-  ['timeout', 'Codex 응답 시간이 초과되었습니다.'],
-  ['connection_failed', 'Codex에 연결할 수 없습니다. 로컬 Codex 앱 서버의 실행 상태를 확인해 주세요.'],
-  ['protocol_error', 'Codex 응답을 읽을 수 없습니다. CLI와 앱 서버 버전을 확인해 주세요.'],
   ['ancestry_unsupported', '이 Codex 버전은 하위 세션 조회를 지원하지 않습니다. 조회된 세션을 표시합니다.'],
 ]);
 
@@ -127,7 +160,14 @@ function agentStatus(agent) {
 }
 
 function sessionName(agent) {
-  return agent.nickname || agent.role || (agent.parent_id ? '하위 에이전트' : '메인 세션');
+  return agent.nickname || agent.title || agent.role || (agent.parent_id ? '하위 에이전트' : '메인 세션');
+}
+
+function activityText(agent) {
+  const activity = agent.activity;
+  if (!activity?.label) return '';
+  const prefix = activity.current && agentStatus(agent) === 'active' ? '현재 작업' : '최근 작업';
+  return `${prefix} · ${activity.label}`;
 }
 
 const agentRoles = {
@@ -174,6 +214,17 @@ function agentSymbol(role) {
   return symbol;
 }
 
+function agentWorkstation(agent, role) {
+  const station = node('span', undefined, 'agent-workstation');
+  station.setAttribute('aria-hidden', 'true');
+  station.dataset.state = agentStatus(agent);
+  if (agent.activity?.current) station.dataset.activity = agent.activity.kind;
+  const screen = node('span', undefined, 'desk-screen');
+  screen.append(agentSymbol(role));
+  station.append(node('span', undefined, 'desk-bot'), screen);
+  return station;
+}
+
 for (const [key, role] of Object.entries(agentRoles)) {
   const item = node('li');
   item.append(agentSymbol(key), node('span', role.label));
@@ -191,10 +242,14 @@ function renderAgentDetail(agent, byId) {
   const label = agentRoles[key].label;
   $('agent-detail-symbol').dataset.role = key;
   $('agent-detail-name').textContent = name;
+  const title = $('agent-detail-title');
+  title.hidden = !agent.title || agent.title === name;
+  title.textContent = title.hidden ? '' : agent.title;
   $('agent-detail-role').textContent = agent.role && agent.role !== name && agent.role !== label
     ? `${label} (${agent.role})` : label;
   $('agent-detail-status').dataset.state = status;
   $('agent-detail-status').textContent = agentStatuses.get(status);
+  $('agent-detail-activity').textContent = activityText(agent) || '세부 작업 미확인';
   $('agent-detail-parent').textContent = parent ? sessionName(parent)
     : agent.parent_id ? '상위 세션 미표시' : '최상위 세션';
   $('agent-detail-cwd').textContent = agent.cwd || '경로 미확인';
@@ -261,17 +316,18 @@ function createAgentItem(agent, byId, inTree, directMatch = true) {
   const identity = node('span', undefined, 'agent-identity');
   identity.append(node('strong', sessionName(agent)));
   const role = agentRoleKey(agent);
-  const metadata = node('span', undefined, 'agent-card-meta');
-  metadata.append(node('small', agentRoles[role].label), node('small', agent.id.slice(-8), 'mono'));
-  identity.append(metadata);
   const parent = byId.get(agent.parent_id);
-  if (!directMatch) identity.append(node('small', '상위 관계'));
-  if (agent.parent_id && !parent) identity.append(node('small', '상위 세션 미표시'));
-  if (!inTree && parent) identity.append(node('small', '상위 ' + sessionName(parent), 'agent-parent'));
+  const metadata = [agentRoles[role].label];
+  if (!directMatch) metadata.push('상위 관계');
+  if (agent.parent_id && !parent) metadata.push('상위 세션 미표시');
+  if (!inTree && parent) metadata.push('상위 ' + sessionName(parent));
+  identity.append(node('small', metadata.join(' · '), 'agent-parent'));
+  const activity = activityText(agent);
+  if (activity) identity.append(node('span', activity, 'agent-task'));
   const status = agentStatus(agent);
   const badge = node('span', agentStatuses.get(status), 'agent-status');
   badge.dataset.state = status;
-  row.append(agentSymbol(role), identity, badge);
+  row.append(agentWorkstation(agent, role), identity, badge);
   item.append(row);
   return item;
 }
@@ -344,6 +400,7 @@ let agentScopeProject = null;
 let agentController;
 let agentTimer;
 let agentData = null;
+let renderedAgentSnapshot = null;
 let selectedAgent = null;
 let mobileDetailOpen = false;
 let unobservedExpanded = false;
@@ -479,10 +536,14 @@ function observeAgentHistory(agents, at) {
   if (!historyBaseline && agentHistory.length) appendHistory(at, '관찰 재개');
   for (const agent of agents) {
     const status = agentStatus(agent);
-    current.set(agent.id, status);
+    const activity = activityText(agent);
+    current.set(agent.id, {status, activity});
     const previous = historyBaseline?.get(agent.id);
-    if (previous && status !== previous) {
-      appendHistory(at, `${sessionName(agent)} ${agentStatuses.get(previous)} → ${agentStatuses.get(status)}`);
+    if (previous && status !== previous.status) {
+      appendHistory(at, `${sessionName(agent)} ${agentStatuses.get(previous.status)} → ${agentStatuses.get(status)}`);
+    }
+    if (previous && activity && activity !== previous.activity) {
+      appendHistory(at, `${sessionName(agent)} · ${activity}`);
     }
   }
   historyBaseline = current;
@@ -511,6 +572,7 @@ function saveWorktreeSelection(id) {
 function resetAgentObservation() {
   lastAgentSuccess = null;
   agentData = null;
+  renderedAgentSnapshot = null;
   selectedAgent = null;
   mobileDetailOpen = false;
   unobservedExpanded = false;
@@ -588,7 +650,6 @@ function syncAgentPolling(force = false, refreshWorktrees = true) {
   if (!agentData) $('agent-message').textContent = 'Codex 세션을 조회하고 있습니다…';
   const controller = new AbortController();
   agentController = controller;
-  let previous;
   let failures = 0;
   if (refreshWorktrees) showAgentWorktrees(id, controller.signal);
   const query = new URLSearchParams();
@@ -599,7 +660,7 @@ function syncAgentPolling(force = false, refreshWorktrees = true) {
       const data = await api(agentPath, 'GET', undefined, controller.signal);
       if (controller.signal.aborted) return;
       agentData = data;
-      let message = agentDiagnostics.get(data.diagnostic) || '';
+      let message = data.error || legacyAgentDiagnostics.get(data.diagnostic) || '';
       if (data.available) {
         failures = 0;
         lastAgentSuccess = data.observed_at || new Date().toISOString();
@@ -610,17 +671,17 @@ function syncAgentPolling(force = false, refreshWorktrees = true) {
       } else {
         failures++;
         pauseAgentHistory();
-        if (!message) message = agentDiagnostics.get('connection_failed');
+        if (!message) message = '로컬 Codex 앱 서버에 연결할 수 없습니다.';
       }
       const snapshot = JSON.stringify([data.available, data.agents, message]);
-      if (snapshot !== previous) {
+      if (snapshot !== renderedAgentSnapshot) {
         renderAgents();
-        $('agent-message').textContent = message;
-        previous = snapshot;
+        renderedAgentSnapshot = snapshot;
       }
+      $('agent-message').textContent = message;
     } catch (error) {
       if (controller.signal.aborted) return;
-      previous = undefined;
+      renderedAgentSnapshot = null;
       agentData = null;
       failures++;
       pauseAgentHistory();
@@ -649,9 +710,10 @@ $('agent-history-clear').onclick = () => {
   if (agentData?.available && lastAgentSuccess) observeAgentHistory(agentData.agents, lastAgentSuccess);
 };
 
+const tabs = [...document.querySelectorAll('[data-tab]')];
 function setTab(tab) {
   currentTab = tab;
-  for (const button of document.querySelectorAll('[data-tab]')) {
+  for (const button of tabs) {
     const isActive = button.dataset.tab === tab;
     button.setAttribute('aria-selected', isActive);
     button.tabIndex = isActive ? 0 : -1;
@@ -664,23 +726,91 @@ $('overview-agents')?.addEventListener('click', () => {
   $('tab-agents').focus();
 });
 document.addEventListener('visibilitychange', () => syncAgentPolling());
-function renderDetail(p) {
-  displayedProject = p.id;
+function renderCommands(commands = []) {
+  const target = $('commands-list');
+  target.replaceChildren();
+  if (!commands?.length) {
+    target.append(node('p', 'HANDOFF.md의 ‘다음 실행 명령’에 명령을 기록해 주세요.', 'placeholder'));
+    return;
+  }
+  for (const command of commands) {
+    const row = node('div', undefined, 'command-block');
+    const copy = node('button', '복사', 'button copy-button');
+    copy.onclick = () => copyText(command);
+    row.append(node('pre', command), copy);
+    target.append(row);
+  }
+}
+
+function renderOverview(project) {
+  const sections = project.sections || {};
+  const remainingCount = sections.remaining?.length || 0;
+  const knownRemaining = remainingCount > 0 || project.remaining_status === 'none';
+  $('remaining-value').textContent = knownRemaining ? remainingCount + '개' : '미기록';
+
+  list('remaining-list', sections.remaining, '', knownRemaining ? '기록된 남은 작업이 없습니다.' : undefined);
+  list('goal-list', sections.goal, 'goal');
+  list('progress-list', sections.in_progress);
+  list('blocked-list', sections.blocked);
+  list('completed-list', sections.completed, 'completed');
+
+  $('progress-card').hidden = !sections.in_progress?.length;
+  $('blocked-card').hidden = !sections.blocked?.length;
+  $('completed-card').hidden = !sections.completed?.length;
+  $('completed-count').textContent = (sections.completed?.length || 0) + '개';
+  $('goal-preview').textContent = sections.goal?.[0] || '';
+  $('goal-preview').hidden = !sections.goal?.length;
+  $('summary-note').textContent = project.summary_note || '';
+  $('summary-note').hidden = !project.summary_note;
+  renderCommands(sections.commands);
+}
+
+function renderGit(project) {
+  const git = project.git || {};
+  const branch = git.branch || 'Git 없음';
+  $('branch-value').textContent = branch;
+  $('git-branch').textContent = branch;
+  $('git-tab-count').textContent = git.changed_count || 0;
+  $('changed-value').textContent = git.available ? git.changed_count + '개' : '—';
+
+  let message = project.error || git.error;
+  if (!message && !git.available) message = '이 폴더는 Git 저장소가 아닙니다.';
+  if (!message && !git.changed_count) message = '커밋되지 않은 변경사항이 없습니다.';
+  $('git-message').textContent = message || '';
+
+  const files = $('git-files');
+  files.replaceChildren();
+  for (const file of git.files || []) {
+    const row = node('div', undefined, 'git-file');
+    row.append(node('span', file.status, 'git-status'), node('span', file.path));
+    files.append(row);
+  }
+
+  const commit = git.last_commit;
+  const date = commit?.date ? '\n' + new Date(commit.date).toLocaleString('ko-KR') : '';
+  $('last-commit').textContent = commit ? `마지막 커밋 · ${commit.hash} · ${commit.message}${date}` : '';
+}
+
+function renderDetail(project) {
+  if (displayedProject !== project.id) {
+    $('goal-card').open = false;
+    $('completed-card').open = false;
+  }
+  displayedProject = project.id;
   $('loading').hidden = true;
   $('project-view').hidden = false;
   $('empty-view').hidden = true;
-  $('project-name').textContent = p.name; $('project-path').textContent = p.path; $('project-avatar').textContent = p.name.slice(0,1).toUpperCase(); $('updated-value').textContent = relativeDate(p.updated_at); $('updated-value').title = p.updated_at ? new Date(p.updated_at).toLocaleString('ko-KR') : ''; $('branch-value').textContent = p.git?.branch || 'Git 없음'; $('changed-value').textContent = p.git?.available ? p.git.changed_count + '개' : '—'; $('remaining-value').textContent = p.sections?.remaining?.length ? p.sections.remaining.length + '개' : (p.remaining_status === 'none' ? '0개' : '미기록'); $('summary-note').textContent = p.summary_note || ''; $('summary-note').hidden = !p.summary_note; $('git-tab-count').textContent = p.git?.changed_count || 0;
-  const s = p.sections || {}; list('goal-list',s.goal,'goal'); list('remaining-list',s.remaining,'',p.remaining_status === 'none' ? '기록된 남은 작업이 없습니다.' : undefined); list('completed-list',s.completed,'completed'); list('progress-list',s.in_progress); $('progress-card').hidden = !s.in_progress?.length; list('blocked-list',s.blocked); $('blocked-card').hidden = !s.blocked?.length;
-  const goalPreview = $('goal-preview');
-  if (goalPreview) {
-    goalPreview.textContent = s.goal?.[0] || '';
-    goalPreview.hidden = !goalPreview.textContent;
-  }
-  const commands = $('commands-list'); commands.replaceChildren(); (s.commands || []).forEach(command => {const block = node('div',undefined,'command-block'); const button = node('button','복사','button copy-button'); button.onclick = () => copyText(command); block.append(button,node('pre',command)); commands.append(block);}); if (!s.commands?.length) commands.append(node('p','HANDOFF.md의 ‘다음 실행 명령’에 명령을 기록해 주세요.','placeholder'));
-  $('handoff-text').textContent = p.handoff_exists ? p.handoff : '이 폴더에 HANDOFF.md가 없습니다. 파일을 작성한 뒤 새로고침해 주세요.';
-  $('git-branch').textContent = p.git?.branch || 'Git 없음'; $('git-message').replaceChildren(); const error = p.error || p.git?.error; if (error) $('git-message').append(node('p',error,'placeholder')); else if (!p.git?.available) $('git-message').append(node('p','이 폴더는 Git 저장소가 아닙니다.','placeholder')); else if (!p.git.changed_count) $('git-message').append(node('p','커밋되지 않은 변경사항이 없습니다.','placeholder'));
-  $('git-files').replaceChildren(); (p.git?.files || []).forEach(file => {const row = node('div',undefined,'git-file'); row.append(node('span',file.status,'git-status'),node('span',file.path)); $('git-files').append(row);}); const commit = p.git?.last_commit; $('last-commit').textContent = commit ? `마지막 커밋 · ${commit.hash} · ${commit.message}${commit.date ? '\n' + new Date(commit.date).toLocaleString('ko-KR') : ''}` : '';
-  if (p.error) toast(p.error); setTab(currentTab);
+  $('project-name').textContent = project.name;
+  $('project-path').textContent = project.path;
+  $('updated-value').textContent = relativeDate(project.updated_at);
+  $('updated-value').title = project.updated_at ? new Date(project.updated_at).toLocaleString('ko-KR') : '';
+  $('handoff-text').textContent = project.handoff_exists
+    ? project.handoff
+    : '이 폴더에 HANDOFF.md가 없습니다. 파일을 작성한 뒤 새로고침해 주세요.';
+  renderOverview(project);
+  renderGit(project);
+  if (project.error) toast(project.error);
+  setTab(currentTab);
 }
 function showStatus(message) {
   $('loading').textContent = message;
@@ -734,8 +864,14 @@ async function load(refreshDetail = true) {
     if (request === listRequest) $('refresh').disabled = false;
   }
 }
-function openDialog() { $('form-error').textContent = ''; $('add-dialog').showModal(); $('folder-path').focus(); }
-$('add-project').onclick = openDialog; $('empty-add').onclick = openDialog; $('close-dialog').onclick = $('cancel-dialog').onclick = () => $('add-dialog').close();
+function openDialog() {
+  $('form-error').textContent = '';
+  $('add-dialog').showModal();
+  $('folder-path').focus();
+}
+$('add-project').onclick = openDialog;
+$('empty-add').onclick = openDialog;
+$('close-dialog').onclick = $('cancel-dialog').onclick = () => $('add-dialog').close();
 $('refresh').onclick = () => {
   if (currentTab === 'agents') syncAgentPolling(true);
   load();
@@ -780,6 +916,30 @@ $('remove-project').onclick = async () => {
     toast(error.message);
   }
 };
-$('open-folder').onclick = async () => {const p = active(); if (!p) return; try {await api(`/api/projects/${p.id}/open`,'POST',{}); toast('폴더 열기를 요청했습니다.');} catch(error) {toast(error.message);} };
-const tabs = [...document.querySelectorAll('[data-tab]')]; tabs.forEach((button,index) => {button.onclick = () => setTab(button.dataset.tab); button.onkeydown = event => {let target; if (event.key === 'ArrowRight') target = (index+1)%tabs.length; if (event.key === 'ArrowLeft') target = (index+tabs.length-1)%tabs.length; if (event.key === 'Home') target = 0; if (event.key === 'End') target = tabs.length-1; if (target !== undefined) {event.preventDefault(); setTab(tabs[target].dataset.tab); tabs[target].focus();}};});
+$('open-folder').onclick = async () => {
+  const project = active();
+  if (!project) return;
+  try {
+    await api(`/api/projects/${project.id}/open`, 'POST', {});
+    toast('폴더 열기를 요청했습니다.');
+  } catch (error) {
+    toast(error.message);
+  }
+};
+tabs.forEach((button, index) => {
+  button.onclick = () => setTab(button.dataset.tab);
+  button.onkeydown = event => {
+    let target;
+    switch (event.key) {
+      case 'ArrowRight': target = (index + 1) % tabs.length; break;
+      case 'ArrowLeft': target = (index + tabs.length - 1) % tabs.length; break;
+      case 'Home': target = 0; break;
+      case 'End': target = tabs.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    setTab(tabs[target].dataset.tab);
+    tabs[target].focus();
+  };
+});
 load();
