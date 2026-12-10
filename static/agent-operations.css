@@ -1,7 +1,6 @@
 #panel-agents {
   --agent-gap: 8px;
   --panel-inset: clamp(12px, 1.5vw, 18px);
-  --card-track: 18rem;
 }
 .agents-overview, .agent-canvas, .agent-detail, .agent-history {
   padding: var(--panel-inset);
@@ -16,23 +15,25 @@
 .agents-overview .card-heading { justify-content: start; gap: 4px 12px; }
 .agents-overview #agent-message { flex-basis: 100%; order: 1; margin-top: 3px; }
 .agents-overview .agent-stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--agent-gap);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
   margin: 0;
 }
-.agents-overview .agent-stats > div { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+.agents-overview .agent-stats > div { display: flex; align-items: baseline; gap: 5px; }
 .agents-overview .agent-stats dt { white-space: nowrap; }
 .agents-overview .agent-stats dd { margin: 0; font-size: .94rem; }
 .agents-overview .agent-stats [data-agent-stat="attention"] dd { color: var(--amber); }
 
 .agent-toolbar { padding: var(--agent-gap) var(--panel-inset); align-items: center; gap: var(--agent-gap); }
+.agent-toolbar:not(:has(> :not([hidden]))) { display: none; }
 #agent-worktrees[open] { flex-basis: 100%; }
 #agent-visible { padding-inline: var(--panel-inset); }
 .agent-canvas:has(#agent-tree:not(.agent-map)) {
   background: var(--surface-soft);
 }
 #agent-tree > .agent-group { margin: 0; }
+#agent-tree > .default-main-card { max-width: var(--card-track); margin-bottom: var(--agent-gap); }
 #agent-tree > .agent-group + .agent-group { margin-top: 7px; }
 .agent-group-heading {
   display: flex;
@@ -51,7 +52,7 @@
 .agent-group-fold > summary .agent-group-count { margin-inline-start: 7px; }
 #agent-tree:not(.agent-map) .agent-group-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--card-track)), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
   gap: var(--agent-gap);
   margin: 0;
   padding: 0;
@@ -69,14 +70,14 @@
   padding: 9px;
   text-align: start;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 5px;
   background: var(--surface);
 }
 #agent-tree:not(.agent-map) .agent-row:hover { background: var(--surface-soft); }
 #agent-tree:not(.agent-map) .agent-row[aria-pressed="true"] {
   background: var(--highlight-bg);
   border-color: var(--highlight);
-  box-shadow: none;
+  box-shadow: inset 3px 0 var(--highlight);
 }
 .agent-row > .agent-workstation { grid-area: desk; justify-self: center; }
 .agent-row > .agent-status { grid-area: status; justify-self: center; white-space: nowrap; }

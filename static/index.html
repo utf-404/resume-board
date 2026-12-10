@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f6f2eb">
+  <meta name="theme-color" content="#f1f4f1">
   <title>Resume Board · 작업 이어가기</title>
   <script src="/theme.js"></script>
   <link rel="stylesheet" href="/style.css">
@@ -39,7 +39,7 @@
       <input id="search" type="search" aria-label="프로젝트 검색" placeholder="이름이나 경로 검색">
     </div>
     <nav id="project-list" aria-label="프로젝트 목록"></nav>
-    <p id="no-results" class="placeholder" role="status" hidden>일치하는 프로젝트가 없습니다.</p>
+    <p id="no-results" class="placeholder" role="status" hidden>일치하는 프로젝트가 없습니다. 이름이나 경로를 다시 입력해 주세요.</p>
   </aside>
 
   <main class="content">
@@ -49,39 +49,45 @@
         <div class="project-heading">
           <div class="project-identity">
             <h1 id="project-name"></h1>
-            <p id="project-path"></p>
           </div>
+          <button type="button" id="ssh-configure" class="button">SSH 연결 추가</button>
+        </div>
+        <details class="project-info">
+          <summary>프로젝트 정보</summary>
+          <p id="project-path"></p>
           <div class="project-actions">
             <button type="button" id="open-folder" class="button">폴더 열기 <span aria-hidden="true">↗</span></button>
             <button type="button" id="remove-project" class="icon-button" title="목록에서 제거" aria-label="프로젝트를 목록에서 제거">×</button>
           </div>
-        </div>
-        <dl class="stats">
-          <div><dt>브랜치</dt><dd id="branch-value">—</dd></div>
-          <div><dt>변경 파일</dt><dd id="changed-value">—</dd></div>
-          <div><dt>남은 작업</dt><dd id="remaining-value">—</dd></div>
-          <div><dt>마지막 인계</dt><dd id="updated-value">—</dd></div>
-        </dl>
+          <dl class="stats">
+            <div><dt>브랜치</dt><dd id="branch-value">—</dd></div>
+            <div><dt>변경 파일</dt><dd id="changed-value">—</dd></div>
+            <div><dt>남은 작업</dt><dd id="remaining-value">—</dd></div>
+            <div><dt>마지막 인계</dt><dd id="updated-value">—</dd></div>
+          </dl>
+        </details>
       </div>
 
       <div class="tabs" role="tablist" aria-label="프로젝트 상세">
         <button type="button" role="tab" id="tab-overview" aria-controls="panel-overview" aria-selected="true" data-tab="overview">작업 개요</button>
         <button type="button" role="tab" id="tab-handoff" aria-controls="panel-handoff" aria-selected="false" tabindex="-1" data-tab="handoff">인계 기록</button>
         <button type="button" role="tab" id="tab-git" aria-controls="panel-git" aria-selected="false" tabindex="-1" data-tab="git">Git 변경사항 <span id="git-tab-count">0</span></button>
-        <button type="button" role="tab" id="tab-agents" aria-controls="panel-agents" aria-selected="false" tabindex="-1" data-tab="agents">에이전트</button>
+        <button type="button" role="tab" id="tab-agents" aria-controls="panel-agents" aria-selected="false" tabindex="-1" data-tab="agents">AGENTS</button>
       </div>
 
       <div id="panel-overview" role="tabpanel" aria-labelledby="tab-overview">
         <div class="overview-grid">
-          <article class="card command-card"><h2>다음 실행 명령</h2><div id="commands-list"></div></article>
           <article class="card next-card">
-            <div class="card-heading">
-              <h2>다음 할 일</h2>
-              <button type="button" id="overview-agents" class="button resume-agent-link">
-                에이전트 보기 <span id="overview-agent-wait" title="마지막 조회 기준" hidden></span>
-              </button>
-            </div>
+            <h2>다음 할 일</h2>
             <div id="remaining-list"></div>
+          </article>
+          <article class="card command-card"><h2>실행 명령</h2><div id="commands-list"></div></article>
+          <article id="overview-agents-section" hidden class="card overview-work">
+            <div class="card-heading">
+              <h2>AGENTS</h2>
+              <button type="button" id="overview-agents" class="button resume-agent-link">전체 보기 <span id="overview-agent-wait" title="마지막 조회 기준" hidden></span></button>
+            </div>
+            <ul id="overview-agent-list"></ul>
           </article>
           <details class="record" id="goal-card">
             <summary><span>작업 목표</span><span id="goal-preview" hidden></span></summary>
@@ -108,31 +114,35 @@
 
       <section id="panel-agents" role="tabpanel" aria-labelledby="tab-agents" hidden>
         <div class="card agents-overview">
-          <div class="card-heading"><h2>에이전트 작업실</h2><time id="agent-observed" hidden></time></div>
+          <div class="card-heading"><h2>AGENTS</h2><time id="agent-observed" hidden></time></div>
           <p id="agent-message" class="placeholder" role="status"></p>
+          <p id="ssh-status" class="secondary" role="status"></p>
           <dl id="agent-stats" class="agent-stats" aria-label="조회된 세션 요약" hidden></dl>
         </div>
         <div class="agent-toolbar">
+          <label for="agent-source" id="agent-source-label" hidden>출처</label>
+          <select id="agent-source" hidden>
+            <option value="all">모든 작업</option>
+            <option value="local">로컬</option>
+            <option value="ssh">SSH</option>
+          </select>
           <div id="agent-controls" class="agent-controls" hidden>
-            <label for="agent-filter">상태</label>
+            <label id="agent-filter-label" for="agent-filter">상태</label>
             <select id="agent-filter">
               <option value="all">전체</option>
-              <option value="attention">입력·승인 대기</option>
+              <option value="attention">응답 필요</option>
               <option value="active">작업 중</option>
-              <option value="waitingOnUserInput">입력 대기</option>
-              <option value="waitingOnApproval">승인 대기</option>
-              <option value="idle">유휴</option>
-              <option value="systemError">시스템 오류</option>
-              <option value="unobserved">상태 미확인</option>
+              <option value="waitingOnUserInput">입력 필요</option>
+              <option value="waitingOnApproval">승인 필요</option>
             </select>
-            <label class="view-toggle"><input id="agent-map" type="checkbox"> 관계도 보기</label>
+            <label id="agent-map-label" class="view-toggle"><input id="agent-map" type="checkbox"> 관계도 보기</label>
           </div>
           <details id="agent-worktrees" hidden>
             <summary>워크트리 포함</summary>
             <div id="agent-worktree-options"></div>
             <p id="agent-worktree-limit" class="agent-secondary" hidden>워크트리는 최대 31개까지 추가할 수 있습니다.</p>
           </details>
-          <details class="agent-legend">
+          <details class="agent-legend" id="agent-legend" hidden>
             <summary>역할 심벌</summary>
             <ul id="agent-role-legend" aria-label="역할별 심벌"></ul>
           </details>
@@ -148,15 +158,19 @@
             <p id="agent-detail-title" class="secondary" hidden></p>
             <span id="agent-detail-status" class="agent-status"></span>
             <p id="agent-detail-activity" class="agent-task"></p>
-            <dl>
-              <dt>상위 세션</dt><dd id="agent-detail-parent"></dd>
-              <dt>작업 경로</dt><dd id="agent-detail-cwd"></dd>
-              <dt>마지막 갱신</dt><dd id="agent-detail-updated"></dd>
-              <dt>세션 ID</dt><dd id="agent-detail-id" class="mono"></dd>
-            </dl>
+            <details class="detail-info">
+              <summary>세션 정보</summary>
+              <dl>
+                <dt>출처</dt><dd id="agent-detail-source"></dd>
+                <dt>상위 세션</dt><dd id="agent-detail-parent"></dd>
+                <dt>작업 경로</dt><dd id="agent-detail-cwd"></dd>
+                <dt>마지막 갱신</dt><dd id="agent-detail-updated"></dd>
+                <dt>세션 ID</dt><dd id="agent-detail-id" class="mono"></dd>
+              </dl>
+            </details>
           </section>
         </div>
-        <section class="card agent-history" aria-labelledby="agent-history-title">
+        <section id="agent-history" hidden class="card agent-history" aria-labelledby="agent-history-title">
           <div class="card-heading">
             <h2 id="agent-history-title">작업·상태 기록</h2>
             <button type="button" id="agent-history-clear" class="button" hidden>기록 지우기</button>
@@ -186,6 +200,23 @@
     <div class="dialog-actions">
       <button class="button" type="button" id="cancel-dialog">취소</button>
       <button class="button primary" type="submit" id="submit-project">등록하기</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="ssh-dialog" aria-labelledby="ssh-title">
+  <form id="ssh-form">
+    <h2 id="ssh-title">SSH 연결 설정</h2>
+    <p class="secondary">이 프로젝트와 함께 볼 원격 Linux 작업 폴더를 연결하세요.</p>
+    <label for="ssh-host">SSH 호스트 별칭</label>
+    <input id="ssh-host" required autocomplete="off" spellcheck="false" placeholder="devbox" aria-describedby="ssh-host-help">
+    <small id="ssh-host-help">이 컴퓨터의 SSH 설정에 등록한 이름을 입력하세요.</small>
+    <label for="ssh-path">원격 프로젝트 절대 경로</label>
+    <input id="ssh-path" required autocomplete="off" spellcheck="false" placeholder="/home/dev/project">
+    <p id="ssh-error" role="status"></p>
+    <div class="dialog-actions">
+      <button class="button" type="button" id="ssh-remove" hidden>연결 해제</button>
+      <button class="button" type="button" id="ssh-cancel">취소</button>
+      <button class="button primary" type="submit" id="ssh-submit">연결 확인 후 저장</button>
     </div>
   </form>
 </dialog>

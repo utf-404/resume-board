@@ -25,7 +25,11 @@ async function api(path, method = 'GET', body, signal) {
     body: JSON.stringify(body),
   });
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || '요청을 처리하지 못했습니다.');
+  if (!response.ok) {
+    const error = new Error(data.error || '요청을 처리하지 못했습니다.');
+    error.status = response.status;
+    throw error;
+  }
   return data;
 }
 const active = () => projects.find(p => p.id === selected);
@@ -119,6 +123,13 @@ function list(id, items, type = '', emptyMessage) {
     ul.append(item);
   }
   target.append(ul);
+  if (id === 'remaining-list' && ul.children.length > 3) {
+    const more = node('details');
+    const rest = node('ul', undefined, 'task-list');
+    rest.append(...Array.from(ul.children).slice(3));
+    more.append(node('summary', '할 일 ' + rest.children.length + '개 더 보기'), rest);
+    target.append(more);
+  }
 }
 async function copyText(text) {
   let copied = true;
@@ -142,12 +153,8 @@ async function copyText(text) {
 }
 const agentStatuses = new Map([
   ['active', '작업 중'],
-  ['waitingOnApproval', '승인 대기'],
-  ['waitingOnUserInput', '입력 대기'],
-  ['idle', '유휴'],
-  ['systemError', '시스템 오류'],
-  ['notLoaded', '현재 상태 미확인'],
-  ['unknown', '상태 미확인'],
+  ['waitingOnApproval', '승인 필요'],
+  ['waitingOnUserInput', '입력 필요'],
 ]);
 
 const legacyAgentDiagnostics = new Map([
@@ -218,17 +225,13 @@ function agentWorkstation(agent, role) {
   const station = node('span', undefined, 'agent-workstation');
   station.setAttribute('aria-hidden', 'true');
   station.dataset.state = agentStatus(agent);
-  if (agent.activity?.current) station.dataset.activity = agent.activity.kind;
+  if (agent.activity?.current && agentStatus(agent) === 'active') {
+    station.dataset.activity = agent.activity.kind;
+  }
   const screen = node('span', undefined, 'desk-screen');
   screen.append(agentSymbol(role));
   station.append(node('span', undefined, 'desk-bot'), screen);
   return station;
-}
-
-for (const [key, role] of Object.entries(agentRoles)) {
-  const item = node('li');
-  item.append(agentSymbol(key), node('span', role.label));
-  $('agent-role-legend').append(item);
 }
 
 function renderAgentDetail(agent, byId) {
@@ -255,18 +258,15 @@ function renderAgentDetail(agent, byId) {
   $('agent-detail-cwd').textContent = agent.cwd || '경로 미확인';
   $('agent-detail-updated').textContent = agent.updated_at && Number.isFinite(date.getTime())
     ? date.toLocaleString('ko-KR') : '시각 미확인';
-  $('agent-detail-id').textContent = agent.id;
+  $('agent-detail-id').textContent = agent.rawId;
+  $('agent-detail-source').textContent = agent.sourceLabel;
 }
 
 const agentGroups = [
-  { key: 'attention', label: '승인·입력 대기', statuses: ['waitingOnApproval', 'waitingOnUserInput'] },
-  { key: 'error', label: '시스템 오류', statuses: ['systemError'] },
+  { key: 'attention', label: '승인·입력 필요', statuses: ['waitingOnApproval', 'waitingOnUserInput'] },
   { key: 'active', label: '작업 중', statuses: ['active'] },
-  { key: 'idle', label: '유휴', statuses: ['idle'] },
-  { key: 'unobserved', label: '상태 미확인', statuses: ['notLoaded', 'unknown'] },
 ];
 const compactAgentViewport = matchMedia('(max-width: 590px)');
-const unobservedFoldLimit = 5;
 
 function groupAgents(agents) {
   const groups = new Map(agentGroups.map(group => [group.key, []]));
@@ -275,10 +275,6 @@ function groupAgents(agents) {
     groups.get(group.key).push(agent);
   }
   return groups;
-}
-
-function shouldFoldUnobserved(agents) {
-  return agents.length > unobservedFoldLimit && $('agent-filter').value !== 'unobserved';
 }
 
 function updateAgentSelection(byId) {
@@ -317,7 +313,7 @@ function createAgentItem(agent, byId, inTree, directMatch = true) {
   identity.append(node('strong', sessionName(agent)));
   const role = agentRoleKey(agent);
   const parent = byId.get(agent.parent_id);
-  const metadata = [agentRoles[role].label];
+  const metadata = [agent.sourceLabel, agent.isMain ? 'MAIN' : agentRoles[role].label];
   if (!directMatch) metadata.push('상위 관계');
   if (agent.parent_id && !parent) metadata.push('상위 세션 미표시');
   if (!inTree && parent) metadata.push('상위 ' + sessionName(parent));
@@ -342,28 +338,23 @@ function renderAgentGroups(groups, byId) {
     const list = node('ul', undefined, 'agent-group-list');
     list.setAttribute('aria-label', label);
     for (const agent of members) list.append(createAgentItem(agent, byId, false));
-    const folded = key === 'unobserved' && shouldFoldUnobserved(members);
-    const heading = node(folded ? 'summary' : 'h3', undefined, 'agent-group-heading');
+    const heading = node('h3', undefined, 'agent-group-heading');
     heading.append(node('span', label), node('span', members.length + '개', 'agent-group-count'));
-    if (folded) {
-      heading.dataset.agentGroupToggle = key;
-      const details = node('details', undefined, 'agent-group-fold');
-      details.open = unobservedExpanded;
-      heading.onclick = () => {
-        unobservedExpanded = !details.open;
-        if (!unobservedExpanded && members.some(agent => agent.id === selectedAgent)) mobileDetailOpen = false;
-      };
-      details.ontoggle = () => {
-        if (details.isConnected) updateAgentSelection(byId);
-      };
-      details.append(heading, list);
-      item.append(details);
-    } else {
-      item.append(heading, list);
-    }
+    item.append(heading, list);
     fragment.append(item);
   }
   return fragment;
+}
+
+function defaultMainCard() {
+  const item = node('li', undefined, 'default-main-card');
+  const card = node('div', undefined, 'agent-row');
+  const identity = node('span', undefined, 'agent-identity');
+  identity.append(node('strong', 'MAIN'), node('small', '기본 메인 에이전트'));
+  card.append(agentWorkstation({status: 'idle'}, 'lead'), identity,
+    node('span', '세션 미연결', 'agent-status'));
+  item.append(card);
+  return item;
 }
 
 function renderAgentTree(agents, directMatches, byId) {
@@ -398,12 +389,13 @@ function renderAgentTree(agents, directMatches, byId) {
 let agentProject = null;
 let agentScopeProject = null;
 let agentController;
-let agentTimer;
+const sourceStates = new Map();
+let sshConfig = null;
+let sshDialogProject = null;
 let agentData = null;
 let renderedAgentSnapshot = null;
 let selectedAgent = null;
 let mobileDetailOpen = false;
-let unobservedExpanded = false;
 let agentOrder = new Map();
 let lastAgentSuccess = null;
 let worktreeSelection = new Set();
@@ -416,22 +408,72 @@ function renderLastAgentSuccess() {
   observed.hidden = !lastAgentSuccess;
   if (lastAgentSuccess) {
     observed.dateTime = lastAgentSuccess;
-    observed.textContent = '마지막 조회 성공 ' + new Date(lastAgentSuccess).toLocaleString('ko-KR');
+    observed.textContent = '로컬 마지막 조회 성공 ' + new Date(lastAgentSuccess).toLocaleString('ko-KR');
   }
 }
 
 function renderAgents() {
   const hasData = Boolean(agentData?.available);
   const agents = hasData ? agentData.agents : [];
+  const overviewJobs = $('overview-agent-list');
+  const focusedJob = overviewJobs.contains(document.activeElement) && document.activeElement.dataset.job;
+  overviewJobs.replaceChildren();
+  const overviewGroups = groupAgents(agents);
+  for (const agent of [...overviewGroups.get('attention'), ...overviewGroups.get('active')].slice(0, 5)) {
+    const item = node('li');
+    const button = node('button', sessionName(agent), 'overview-job');
+    button.type = 'button';
+    button.dataset.job = agent.id;
+    button.onclick = () => {
+      $('agent-source').value = 'all';
+      $('agent-filter').value = 'all';
+      selectedAgent = agent.id;
+      mobileDetailOpen = true;
+      setTab('agents');
+      renderAgents();
+      [...$('agent-tree').querySelectorAll('[data-agent-card]')].find(card => card.dataset.agentCard === agent.id)?.focus();
+    };
+    item.append(button, node('small', agent.sourceLabel + ' · ' + agentStatuses.get(agentStatus(agent))));
+    overviewJobs.append(item);
+    if (agent.id === focusedJob) button.focus({preventScroll: true});
+  }
+  $('overview-agents-section').hidden = !agents.length;
+  if (focusedJob && !overviewJobs.contains(document.activeElement)) {
+    (agents.length ? $('overview-agents') : $('tab-overview')).focus({preventScroll: true});
+  }
   const tree = $('agent-tree');
-  const focus = tree.contains(document.activeElement) ? document.activeElement.dataset : {};
+  const focusedCard = document.activeElement.closest?.('[data-agent-id]')?.dataset.agentId;
   const stats = $('agent-stats');
-  stats.hidden = !hasData;
-  $('agent-controls').hidden = !agents.length;
-  const allGroups = hasData ? groupAgents(agents) : null;
+  stats.hidden = !agents.length;
+  $('agent-history').hidden = !agents.length && !agentHistory.length && !$('agent-history-enabled').checked;
+  const sourceSelect = $('agent-source');
+  sourceSelect.hidden = $('agent-source-label').hidden = !sshConfig || !agents.length;
+  if (sourceSelect.hidden) sourceSelect.value = 'all';
+  const roles = [...new Set(agents.map(agentRoleKey))];
+  $('agent-legend').hidden = !roles.length;
+  $('agent-role-legend').replaceChildren(...roles.map(key => {
+    const item = node('li');
+    item.append(agentSymbol(key), node('span', agentRoles[key].label));
+    return item;
+  }));
+  const byId = new Map(agents.map(agent => [agent.id, agent]));
+  const hasRelationships = agents.some(agent => byId.has(agent.parent_id));
+  const statuses = new Set(agents.map(agent => agent.status));
+  const filterSelect = $('agent-filter');
+  for (const option of filterSelect.options) {
+    option.hidden = option.value !== 'all' && (option.value === 'attention'
+      ? !(statuses.has('waitingOnApproval') && statuses.has('waitingOnUserInput') && statuses.has('active'))
+      : !statuses.has(option.value));
+  }
+  filterSelect.hidden = $('agent-filter-label').hidden = statuses.size < 2;
+  if (filterSelect.hidden || filterSelect.selectedOptions[0]?.hidden) filterSelect.value = 'all';
+  $('agent-map-label').hidden = !hasRelationships;
+  if (!hasRelationships) $('agent-map').checked = false;
+  $('agent-controls').hidden = filterSelect.hidden && !hasRelationships;
+  const allGroups = overviewGroups;
   const overviewWait = $('overview-agent-wait');
   if (overviewWait) {
-    overviewWait.hidden = !hasData;
+    overviewWait.hidden = !allGroups.get('attention').length;
     if (hasData) {
       const waiting = allGroups.get('attention').length;
       overviewWait.textContent = '대기 ' + waiting;
@@ -442,11 +484,12 @@ function renderAgents() {
   stats.replaceChildren();
   if (hasData) {
     const numbers = [
-      ['all', '조회된 세션', agents.length],
+      ['all', '사용 중인 에이전트', agents.length],
       ['attention', '대기', allGroups.get('attention').length],
       ['active', '작업 중', allGroups.get('active').length],
     ];
     for (const [kind, label, count] of numbers) {
+      if (!count) continue;
       const stat = node('div');
       stat.dataset.agentStat = kind;
       stat.append(node('dt', label), node('dd', String(count)));
@@ -455,15 +498,13 @@ function renderAgents() {
   }
   const filter = $('agent-filter').value;
   const inTree = $('agent-map').checked;
-  const byId = new Map(agents.map(agent => [agent.id, agent]));
   const directMatches = new Set();
   const included = new Set();
   for (const agent of agents) {
     const status = agentStatus(agent);
     const matches = filter === 'all' || status === filter
-      || (filter === 'attention' && ['waitingOnUserInput', 'waitingOnApproval'].includes(status))
-      || (filter === 'unobserved' && ['unknown', 'notLoaded'].includes(status));
-    if (!matches) continue;
+      || (filter === 'attention' && ['waitingOnUserInput', 'waitingOnApproval'].includes(status));
+    if (!matches || ($('agent-source').value !== 'all' && $('agent-source').value !== agent.source)) continue;
     directMatches.add(agent.id);
     let related = agent;
     while (related && !included.has(related.id)) {
@@ -471,33 +512,35 @@ function renderAgents() {
       related = inTree ? byId.get(related.parent_id) : null;
     }
   }
-  $('agent-visible').textContent = agents.length && filter !== 'all'
-    ? `필터 일치 ${directMatches.size}개 / 조회 ${agents.length}개` : '';
+  const source = $('agent-source').value;
+  let visibleSummary = '';
+  if (hasData && !agents.length) {
+    visibleSummary = '현재 작업 중이거나 응답을 기다리는 에이전트가 없습니다.';
+  } else if (agents.length && (filter !== 'all' || source !== 'all')) {
+    visibleSummary = directMatches.size ? `필터 일치 ${directMatches.size}개 / 조회 ${agents.length}개`
+      : '조건에 맞는 작업이 없습니다. 출처 또는 상태를 바꿔 보세요.';
+  }
+  $('agent-visible').textContent = visibleSummary;
   tree.classList.toggle('agent-map', inTree);
   const position = agent => agentOrder.get(agent.id) ?? agentOrder.size;
   const ordered = [...agents].sort((a, b) => position(a) - position(b));
   if (hasData) agentOrder = new Map(ordered.map((agent, index) => [agent.id, index]));
   const visible = ordered.filter(agent => included.has(agent.id));
   const groups = groupAgents(visible.filter(agent => directMatches.has(agent.id)));
-  const unobserved = groups.get('unobserved');
-  const hiddenUnobserved = !inTree && !unobservedExpanded && shouldFoldUnobserved(unobserved);
-  const selectable = [...groups.entries()]
-    .filter(([key]) => key !== 'unobserved' || !hiddenUnobserved)
-    .flatMap(([, members]) => members);
-  if (hasData && (!included.has(selectedAgent) || (hiddenUnobserved && unobserved.some(agent => agent.id === selectedAgent)))) {
-    selectedAgent = selectable[0]?.id ?? null;
+  if (!included.has(selectedAgent)) {
+    selectedAgent = [...groups.values()].flat()[0]?.id ?? null;
     mobileDetailOpen = false;
   }
-  $('agent-layout').hidden = !visible.length;
+  const showDefaultMain = filter === 'all' && source === 'all' && !agents.some(agent => agent.isMain);
+  $('agent-layout').hidden = !visible.length && !showDefaultMain;
   if (tree.contains($('agent-detail'))) $('agent-layout').append($('agent-detail'));
   tree.replaceChildren(inTree ? renderAgentTree(visible, directMatches, byId) : renderAgentGroups(groups, byId));
+  if (showDefaultMain) tree.prepend(defaultMainCard());
   updateAgentSelection(byId);
-  if (focus.agentCard || focus.agentGroupToggle) {
-    const button = [...tree.querySelectorAll('[data-agent-card]')].find(card => card.dataset.agentCard === focus.agentCard);
-    const toggle = [...tree.querySelectorAll('[data-agent-group-toggle]')].find(summary =>
-      summary.dataset.agentGroupToggle === focus.agentGroupToggle);
-    const retained = button && !button.closest('details:not([open])') ? button : toggle;
-    (retained || (agents.length ? $('agent-filter') : $('tab-agents'))).focus({preventScroll: true});
+  if (focusedCard) {
+    const cards = [...tree.querySelectorAll('[data-agent-card]')];
+    const button = cards.find(card => card.dataset.agentCard === focusedCard) || cards[0];
+    (button || $('tab-agents')).focus({preventScroll: true});
   }
 }
 
@@ -535,15 +578,16 @@ function observeAgentHistory(agents, at) {
   const current = new Map();
   if (!historyBaseline && agentHistory.length) appendHistory(at, '관찰 재개');
   for (const agent of agents) {
+    const previous = historyBaseline?.get(agent.id);
     const status = agentStatus(agent);
     const activity = activityText(agent);
     current.set(agent.id, {status, activity});
-    const previous = historyBaseline?.get(agent.id);
+    const name = agent.sourceLabel + ' · ' + sessionName(agent);
     if (previous && status !== previous.status) {
-      appendHistory(at, `${sessionName(agent)} ${agentStatuses.get(previous.status)} → ${agentStatuses.get(status)}`);
+      appendHistory(at, `${name} ${agentStatuses.get(previous.status)} → ${agentStatuses.get(status)}`);
     }
     if (previous && activity && activity !== previous.activity) {
-      appendHistory(at, `${sessionName(agent)} · ${activity}`);
+      appendHistory(at, `${name} · ${activity}`);
     }
   }
   historyBaseline = current;
@@ -569,13 +613,14 @@ function saveWorktreeSelection(id) {
   localStorage.setItem('resume-worktrees-' + id, JSON.stringify([...worktreeSelection]));
 }
 
-function resetAgentObservation() {
+function resetAgentObservation(localOnly = false) {
+  if (localOnly) sourceStates.delete('local');
+  else sourceStates.clear();
   lastAgentSuccess = null;
   agentData = null;
   renderedAgentSnapshot = null;
   selectedAgent = null;
   mobileDetailOpen = false;
-  unobservedExpanded = false;
   agentOrder.clear();
   clearAgentHistory();
   renderLastAgentSuccess();
@@ -608,7 +653,7 @@ async function showAgentWorktrees(id, signal) {
         else worktreeSelection.delete(tree.id);
         syncWorktreeLimit(choices);
         saveWorktreeSelection(id);
-        resetAgentObservation();
+        resetAgentObservation(true);
         syncAgentPolling(true, false);
       };
       const caption = tree.branch ? `${tree.branch} (${tree.path})` : tree.path;
@@ -621,7 +666,7 @@ async function showAgentWorktrees(id, signal) {
     syncWorktreeLimit(choices);
     if (worktreeSelection.size !== before) {
       saveWorktreeSelection(id);
-      resetAgentObservation();
+      resetAgentObservation(true);
       syncAgentPolling(true, false);
     }
   } catch {
@@ -629,71 +674,130 @@ async function showAgentWorktrees(id, signal) {
   }
 }
 
+function refreshSources() {
+  const agents = [];
+  const messages = [];
+  let available = false;
+  let truncated = false;
+  for (const [source, state] of sourceStates) {
+    const local = source === 'local';
+    const label = local ? '로컬' : sshConfig.host;
+    const latest = state.latest;
+    const stale = !latest?.available;
+    const snapshot = state.success;
+    if (snapshot && !stale) {
+      available = true;
+      truncated ||= snapshot.truncated;
+      for (const row of snapshot.agents) {
+        if (!agentStatuses.has(row.status)) continue;
+        agents.push({...row, rawId: row.id, id: source + ':' + row.id,
+          parent_id: row.parent_id ? source + ':' + row.parent_id : null,
+          source, sourceLabel: label});
+      }
+    }
+    let message = latest?.error || legacyAgentDiagnostics.get(latest?.diagnostic);
+    if (!message && !latest) message = '조회 중…';
+    if (!message && stale) message = '연결을 확인하고 다시 조회해 주세요.';
+    if (!message && latest.truncated) message = '조회 한도에 도달해 일부 세션을 표시합니다.';
+    if (!message && !latest.agents.length) message = '등록한 경로에 Codex 세션이 없습니다.';
+    if (local) {
+      if (message) messages.push('로컬 · ' + message);
+    } else {
+      const info = ['SSH ' + label, message || '연결됨'];
+      if (snapshot) {
+        if (stale) info.push('마지막 확인 당시 활성 에이전트 ' + snapshot.agents.filter(row => agentStatuses.has(row.status)).length + '개');
+        info.push('마지막 조회 성공 ' + new Date(snapshot.observed_at).toLocaleString('ko-KR'));
+      }
+      $('ssh-status').textContent = info.join(' · ');
+    }
+  }
+  if (!sshConfig) $('ssh-status').textContent = '';
+  $('ssh-status').hidden = !sshConfig;
+  $('agent-message').textContent = messages.join(' ');
+  const main = agents.find(agent => !agent.parent_id && agent.source === 'local')
+    || agents.find(agent => !agent.parent_id);
+  if (main) main.isMain = true;
+  agentData = {available, agents, truncated};
+  const signature = JSON.stringify([agentData, messages, [...sourceStates.values()].map(state => !!state.latest?.available)]);
+  if (signature !== renderedAgentSnapshot) {
+    renderedAgentSnapshot = signature;
+    renderAgents();
+  }
+}
+
 function syncAgentPolling(force = false, refreshWorktrees = true) {
   if (agentScopeProject !== selected) {
     agentScopeProject = selected;
+    sshConfig = null;
+    $('agent-source').value = 'all';
     worktreeSelection = loadWorktreeSelection(selected);
     $('agent-worktrees').hidden = true;
     $('agent-worktrees').open = false;
     resetAgentObservation();
   }
-  const id = currentTab === 'agents' && !document.hidden && displayedProject === selected ? selected : null;
+  const watching = ['agents', 'overview'].includes(currentTab) && !document.hidden;
+  const id = watching && displayedProject === selected ? selected : null;
   if (agentProject === id && !force) return;
   agentController?.abort();
-  clearTimeout(agentTimer);
   agentProject = id;
   if (!id) {
     pauseAgentHistory();
-    $('agent-message').textContent = '';
     return;
   }
-  if (!agentData) $('agent-message').textContent = 'Codex 세션을 조회하고 있습니다…';
   const controller = new AbortController();
   agentController = controller;
-  let failures = 0;
   if (refreshWorktrees) showAgentWorktrees(id, controller.signal);
   const query = new URLSearchParams();
   for (const worktree of worktreeSelection) query.append('worktree', worktree);
-  const agentPath = '/api/projects/' + id + '/agents' + (query.size ? '?' + query : '');
-  async function poll() {
-    try {
-      const data = await api(agentPath, 'GET', undefined, controller.signal);
+
+  function start(source, suffix) {
+    const state = sourceStates.get(source) || {};
+    sourceStates.set(source, state);
+    let failures = 0;
+    let timer;
+    controller.signal.addEventListener('abort', () => clearTimeout(timer), {once: true});
+    async function poll() {
+      let result;
+      try {
+        result = await api('/api/projects/' + id + suffix, 'GET', undefined, controller.signal);
+      } catch (error) {
+        result = {available: false, error: error.message, statusCode: error.status};
+      }
       if (controller.signal.aborted) return;
-      agentData = data;
-      let message = data.error || legacyAgentDiagnostics.get(data.diagnostic) || '';
-      if (data.available) {
+      if (source === 'ssh' && result.statusCode === 404) {
+        applySSH(null);
+        syncAgentPolling(true, false);
+        return;
+      }
+      if (source === 'ssh' && result.host && (result.host !== sshConfig.host || result.path !== sshConfig.path)) {
+        applySSH({host: result.host, path: result.path});
+        syncAgentPolling(true, false);
+        return;
+      }
+      state.latest = result;
+      if (result.available) {
+        state.success = result;
         failures = 0;
-        lastAgentSuccess = data.observed_at || new Date().toISOString();
-        renderLastAgentSuccess();
-        observeAgentHistory(data.agents, lastAgentSuccess);
-        if (data.truncated) message += (message ? ' ' : '') + '조회 제한으로 세션 일부를 표시합니다.';
-        else if (!data.agents.length && !message) message = '이 프로젝트에서 관찰된 Codex 세션이 없습니다.';
+        if (source === 'local') {
+          lastAgentSuccess = result.observed_at;
+          renderLastAgentSuccess();
+        }
       } else {
         failures++;
-        pauseAgentHistory();
-        if (!message) message = '로컬 Codex 앱 서버에 연결할 수 없습니다.';
       }
-      const snapshot = JSON.stringify([data.available, data.agents, message]);
-      if (snapshot !== renderedAgentSnapshot) {
-        renderAgents();
-        renderedAgentSnapshot = snapshot;
-      }
-      $('agent-message').textContent = message;
-    } catch (error) {
-      if (controller.signal.aborted) return;
-      renderedAgentSnapshot = null;
-      agentData = null;
-      failures++;
-      pauseAgentHistory();
-      renderAgents();
-      $('agent-message').textContent = '에이전트 상태를 조회할 수 없습니다. 잠시 후 다시 확인합니다.';
+      refreshSources();
+      if (result.available) observeAgentHistory(agentData.agents, result.observed_at);
+      const delay = Math.min(30000, 4000 * 2 ** Math.max(0, failures - 1));
+      timer = setTimeout(poll, delay);
     }
-    const delay = Math.min(30000, 4000 * Math.pow(2, Math.max(0, failures - 1)));
-    if (!controller.signal.aborted) agentTimer = setTimeout(poll, delay);
+    poll();
   }
-  poll();
+  start('local', '/agents' + (query.size ? '?' + query : ''));
+  if (sshConfig) start('ssh', '/remote-agents');
+  refreshSources();
 }
 
+$('agent-source').onchange = renderAgents;
 $('agent-filter').onchange = renderAgents;
 $('agent-map').onchange = renderAgents;
 compactAgentViewport.addEventListener('change', renderAgents);
@@ -791,11 +895,26 @@ function renderGit(project) {
   $('last-commit').textContent = commit ? `마지막 커밋 · ${commit.hash} · ${commit.message}${date}` : '';
 }
 
+function applySSH(connection) {
+  sshConfig = connection;
+  sourceStates.delete('ssh');
+  historyBaseline = null;
+  if (selectedAgent?.startsWith('ssh:')) {
+    selectedAgent = null;
+    mobileDetailOpen = false;
+  }
+  $('agent-source').value = 'all';
+  $('ssh-configure').textContent = sshConfig ? 'SSH 연결 설정' : 'SSH 연결 추가';
+}
+
 function renderDetail(project) {
   if (displayedProject !== project.id) {
     $('goal-card').open = false;
     $('completed-card').open = false;
   }
+  const changedSSH = JSON.stringify(sshConfig) !== JSON.stringify(project.ssh || null);
+  if (changedSSH) applySSH(project.ssh || null);
+  else if (!sshConfig) $('ssh-configure').textContent = 'SSH 연결 추가';
   displayedProject = project.id;
   $('loading').hidden = true;
   $('project-view').hidden = false;
@@ -810,6 +929,7 @@ function renderDetail(project) {
   renderOverview(project);
   renderGit(project);
   if (project.error) toast(project.error);
+  if (changedSSH && agentProject === project.id) syncAgentPolling(true);
   setTab(currentTab);
 }
 function showStatus(message) {
@@ -873,7 +993,7 @@ $('add-project').onclick = openDialog;
 $('empty-add').onclick = openDialog;
 $('close-dialog').onclick = $('cancel-dialog').onclick = () => $('add-dialog').close();
 $('refresh').onclick = () => {
-  if (currentTab === 'agents') syncAgentPolling(true);
+  syncAgentPolling(true);
   load();
 };
 $('search').oninput = renderNav;
@@ -898,6 +1018,46 @@ $('add-form').onsubmit = async event => {
     $('submit-project').disabled = false;
   }
 };
+
+$('ssh-configure').onclick = () => {
+  sshDialogProject = selected;
+  $('ssh-host').value = sshConfig?.host || '';
+  $('ssh-path').value = sshConfig?.path || '';
+  $('ssh-remove').hidden = !sshConfig;
+  $('ssh-error').textContent = '';
+  $('ssh-dialog').showModal();
+  $('ssh-host').focus();
+};
+$('ssh-cancel').onclick = () => $('ssh-dialog').close();
+$('ssh-dialog').oncancel = event => {
+  if ($('ssh-submit').disabled) event.preventDefault();
+};
+async function saveSSH(remove) {
+  const id = sshDialogProject;
+  const dialog = $('ssh-dialog');
+  $('ssh-submit').disabled = $('ssh-remove').disabled = $('ssh-cancel').disabled = true;
+  $('ssh-error').textContent = remove ? '연결 설정을 지우는 중…' : 'SSH와 Codex 연결을 확인하고 있습니다…';
+  try {
+    const payload = remove ? {} : {host: $('ssh-host').value.trim(), path: $('ssh-path').value.trim()};
+    const data = await api('/api/projects/' + id + '/ssh', remove ? 'DELETE' : 'POST', payload);
+    if (selected !== id) return;
+    detailRequest++;
+    applySSH(data.ssh || null);
+    if (data.snapshot) sourceStates.set('ssh', {success: data.snapshot, latest: data.snapshot});
+    syncAgentPolling(true);
+    dialog.close();
+    toast(remove ? 'SSH 연결 설정을 지웠습니다.' : 'SSH 연결을 확인하고 저장했습니다.');
+  } catch (error) {
+    $('ssh-error').textContent = error.message;
+  } finally {
+    $('ssh-submit').disabled = $('ssh-remove').disabled = $('ssh-cancel').disabled = false;
+  }
+}
+$('ssh-form').onsubmit = event => {
+  event.preventDefault();
+  saveSSH(false);
+};
+$('ssh-remove').onclick = () => saveSSH(true);
 
 $('remove-project').onclick = async () => {
   const p = active();
