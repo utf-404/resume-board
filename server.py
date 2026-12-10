@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from codex_agents import observe_agents
 from project_store import ProjectStore
+from ssh_observer import observe_remote, validate_remote
 from worktrees import get_worktrees
 
 ROOT = Path(__file__).resolve().parent
@@ -244,6 +245,7 @@ def project_snapshot(entry):
     path = Path(entry['path'])
     handoff_path = path / 'HANDOFF.md'
     data = dict(entry, name=path.name or str(path), updated_at=None, handoff_exists=False, handoff='', error=None)
+    data['ssh'] = entry.get('ssh')
     if not path.is_dir():
         data['error'] = '프로젝트 폴더를 찾을 수 없습니다.'
     else:
@@ -319,7 +321,7 @@ class Handler(BaseHTTPRequestHandler):
                 summary = parse_qs(url.query).get('view') == ['summary']
                 snapshot = project_summary if summary else project_snapshot
                 return self.send_json({'projects': [snapshot(entry) for entry in self.server.store.list()]})
-            detail = re.fullmatch(r'/api/projects/([a-f0-9]{16})(/agents|/worktrees)?', route)
+            detail = re.fullmatch(r'/api/projects/([a-f0-9]{16})(/agents|/worktrees|/remote-agents)?', route)
             if detail:
                 entry = self.find_project(detail.group(1))
                 if entry is None:
@@ -328,6 +330,15 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({'worktrees': get_worktrees(entry['path'])})
                 if detail.group(2) == '/agents':
                     return self.get_agents(entry['path'], url.query)
+                if detail.group(2) == '/remote-agents':
+                    connection = entry.get('ssh')
+                    if not connection:
+                        return self.send_json({'error': '이 프로젝트에 SSH 연결을 추가해 주세요.'}, 404)
+                    try:
+                        snapshot = observe_remote(connection['host'], connection['path'])
+                    except ValueError as exc:
+                        return self.send_json({'error': str(exc)}, 400)
+                    return self.send_json(dict(snapshot, **connection))
                 return self.send_json({'project': project_snapshot(entry)})
         except (OSError, RuntimeError) as exc:
             return self.send_json({'error': str(exc)}, 500)
@@ -379,13 +390,15 @@ class Handler(BaseHTTPRequestHandler):
             if self.command == 'POST' and route == '/api/projects':
                 entry, created = self.server.store.add(body.get('path'))
                 return self.send_json({'project': project_snapshot(entry)}, 201 if created else 200)
-            match = re.fullmatch(r'/api/projects/([a-f0-9]{16})(/open)?', route)
+            match = re.fullmatch(r'/api/projects/([a-f0-9]{16})(/open|/ssh)?', route)
             if not match:
                 return self.send_json({'error': 'API를 찾을 수 없습니다.'}, 404)
             identifier, action = match.groups()
             entry = self.find_project(identifier)
             if not entry:
                 return self.send_json({'error': '등록된 프로젝트가 없습니다.'}, 404)
+            if action == '/ssh':
+                return self.configure_ssh(identifier, body)
             if self.command == 'DELETE' and not action:
                 self.server.store.remove(identifier)
                 return self.send_json({'ok': True})
@@ -413,6 +426,19 @@ class Handler(BaseHTTPRequestHandler):
 
     do_POST = mutate
     do_DELETE = mutate
+
+    def configure_ssh(self, identifier, body):
+        connection = None
+        snapshot = None
+        if self.command == 'POST':
+            host, path = validate_remote(body.get('host'), body.get('path'))
+            snapshot = observe_remote(host, path)
+            if not snapshot['available']:
+                return self.send_json({'error': snapshot['error'], 'diagnostic': snapshot['diagnostic']}, 502)
+            connection = {'host': host, 'path': path}
+        if not self.server.store.set_ssh(identifier, connection):
+            return self.send_json({'error': '등록된 프로젝트가 없습니다.'}, 404)
+        return self.send_json({'ssh': connection, 'snapshot': snapshot})
 
 
 def create_server(host='127.0.0.1', port=8765, store=None, static_dir=None):

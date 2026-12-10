@@ -1,5 +1,6 @@
 """Process-safe persistence for Resume Board's local project registrations."""
 from contextlib import contextmanager
+from copy import deepcopy
 import hashlib
 import json
 import os
@@ -32,7 +33,7 @@ class ProjectStore:
 
     @staticmethod
     def _copy(entries):
-        return [dict(entry) for entry in entries]
+        return deepcopy(entries)
 
     @staticmethod
     def entry(path):
@@ -83,6 +84,11 @@ class ProjectStore:
                 not isinstance(entry, dict)
                 or not isinstance(entry.get('id'), str)
                 or not isinstance(entry.get('path'), str)
+                or ('ssh' in entry and not (
+                    isinstance(entry['ssh'], dict)
+                    and set(entry['ssh']) == {'host', 'path'}
+                    and all(isinstance(value, str) for value in entry['ssh'].values())
+                ))
                 for entry in entries
             ):
                 raise ValueError('Invalid project list')
@@ -132,8 +138,9 @@ class ProjectStore:
         entry = self.entry(path)
         with self._transaction():
             self._reload()
-            if entry in self.entries:
-                return entry, False
+            for existing in self.entries:
+                if existing['id'] == entry['id']:
+                    return deepcopy(existing), False
             previous = self._copy(self.entries)
             self.entries.append(entry)
             try:
@@ -142,6 +149,23 @@ class ProjectStore:
                 self.entries = previous
                 raise
         return entry, True
+
+    def set_ssh(self, identifier, connection):
+        with self._transaction():
+            self._reload()
+            entry = next((item for item in self.entries if item['id'] == identifier), None)
+            if entry is None:
+                return False
+            if connection is None:
+                entry.pop('ssh', None)
+            else:
+                entry['ssh'] = dict(connection)
+            try:
+                self.save()
+            except Exception:
+                self.entries = self._copy(self._snapshot)
+                raise
+            return True
 
     def remove(self, identifier):
         with self._transaction():

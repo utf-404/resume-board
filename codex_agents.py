@@ -6,7 +6,8 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import posixpath
 import socket
 import struct
 import subprocess
@@ -218,7 +219,7 @@ _COLLAB_ACTIONS = {
 }
 
 
-def _item_activity(item, cwd, running):
+def _item_activity(item, cwd, running, *, remote=False):
     kind = item.get('type')
     if not isinstance(kind, str) or kind not in _ITEM_ACTIONS:
         return None
@@ -233,7 +234,8 @@ def _item_activity(item, cwd, running):
                 # Relative command paths refer to the command cwd, which may differ
                 # from the project root. Only display unambiguous basenames.
                 filename = action.get('path')
-                if isinstance(filename, str) and not os.path.isabs(filename) and item.get('cwd') != cwd:
+                path_ops = posixpath if remote else os.path
+                if isinstance(filename, str) and not path_ops.isabs(filename) and item.get('cwd') != cwd:
                     filename = None
             elif action.get('type') == 'search':
                 category, label = 'search', '코드 검색'
@@ -254,14 +256,17 @@ def _item_activity(item, cwd, running):
             label = {'started': '하위 에이전트 시작', 'interacted': '하위 에이전트와 통신',
                      'completed': '하위 에이전트 완료', 'interrupted': '하위 에이전트 중단'}.get(event, label)
     if isinstance(filename, str) and filename and len(filename) <= 4096:
-        target = Path(os.path.normpath(Path(cwd) / filename))
+        if remote:
+            target = PurePosixPath(posixpath.normpath(posixpath.join(cwd, filename)))
+        else:
+            target = Path(os.path.normpath(Path(cwd) / filename))
         if (target.is_relative_to(cwd) and len(target.name) <= 80 and target.name
                 and all(c.isalnum() or c in ' ._-' for c in target.name)):
             label += f' · {target.name}'
     return dict(kind=category, label=label, current=running and item.get('status') == 'inProgress')
 
 
-def _latest_activity(connection, agent):
+def _latest_activity(connection, agent, *, remote=False):
     turns = connection.call('thread/turns/list', dict(threadId=agent['id'], limit=1,
                             sortDirection='desc', itemsView='notLoaded')).get('data')
     if not isinstance(turns, list) or len(turns) != 1 or not isinstance(turns[0], dict):
@@ -283,7 +288,8 @@ def _latest_activity(connection, agent):
             continue
         item = entry.get('item')
         if isinstance(item, dict):
-            activity = _item_activity(item, agent['cwd'], running and entry.get('completedAtMs') is None)
+            activity = _item_activity(item, agent['cwd'], running and entry.get('completedAtMs') is None,
+                                      remote=remote)
             if not activity:
                 continue
             if activity['current']:
@@ -296,7 +302,7 @@ def _latest_activity(connection, agent):
     return last_action or last_response
 
 
-def _with_activities(connection, snapshot):
+def _with_activities(connection, snapshot, *, remote=False):
     # Only query IDs already returned by the project/account-filtered list.
     agents = sorted(snapshot['agents'], key=lambda a: (a['status'] not in ACTIVE_STATUSES,
                                                       a['status'] == 'notLoaded'))
@@ -304,7 +310,7 @@ def _with_activities(connection, snapshot):
         if monotonic() >= connection.deadline:
             break
         try:
-            activity = _latest_activity(connection, agent)
+            activity = _latest_activity(connection, agent, remote=remote)
         except _RpcError as exc:
             if exc.code == -32601:
                 break
